@@ -480,23 +480,23 @@ export class ImageView {
     if (fs < MIN_FONT || (x1 - x0) * (y1 - y0) > 20000) return;
     const ctx = this.ctx;
     const isF = isFloatType(img.info.elementType);
-    const digits = 4;
     const { width, data } = img.packed;
 
-    // Shrink the font until the widest visible value fits in a pixel.
+    // Pick the most significant digits (floats: 4, 3, 2) and the largest font that fit a pixel.
     ctx.font = `${fs}px ${this.fontFamily}`;
-    let widest = 0;
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (const c of chans) {
-      const t = formatValue(data[(y * width + x) * nc + c], isF, digits);
-      if (t.length > widest) widest = t.length;
+    const charW = (ctx.measureText('0').width || fs * 0.6) / fs;
+    let digits = 0;
+    for (const d of isF ? [4, 3, 2] : [0]) {
+      let widest = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (const c of chans) {
+        const t = formatValue(data[(y * width + x) * nc + c], isF, d);
+        if (t.length > widest) widest = t.length;
+      }
+      const fit = Math.min(fs, Math.floor((s * 0.92) / (widest * charW)));
+      if (fit >= MIN_FONT) { fs = fit; digits = d; break; }
+      if (!isF || d === 2) return;
     }
-    const charW = ctx.measureText('0').width || fs * 0.6;
-    const needed = widest * charW;
-    if (needed > s * 0.92) {
-      fs = Math.floor(fs * (s * 0.92) / needed);
-      if (fs < MIN_FONT) return;
-      ctx.font = `${fs}px ${this.fontFamily}`;
-    }
+    ctx.font = `${fs}px ${this.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const lh = fs * 1.15;
@@ -507,7 +507,7 @@ export class ImageView {
         ctx.fillStyle = lum > 140 ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.92)';
         const cx = o.x + (x + 0.5) * s;
         const cy = o.y + (y + 0.5) * s - ((lines - 1) * lh) / 2;
-        chans.forEach((c, k) => ctx.fillText(formatValue(data[(y * width + x) * nc + c], isF, digits), cx, cy + k * lh));
+        chans.forEach((c, k) => ctx.fillText(formatValue(data[(y * width + x) * nc + c], isF, digits || 4), cx, cy + k * lh));
       }
     }
   }

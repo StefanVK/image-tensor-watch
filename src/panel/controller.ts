@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import { ImageInfo, PackedImage, packImage, planeLayouts, totalByteLength } from '../core/image';
 import { normalizeTypeName, pointeeType } from '../core/natvis';
-import { displayFormatFor } from '../core/pixelTypes';
-import { isKnownImageType, ResolveContext, ResolvedImage, resolveImage, ResolveError } from '../core/resolve';
+import { isKnownImageType, ResolveContext, ResolveError } from '../core/resolve';
+import { evaluateTree, leaves, ResolvedNode, resolveTree, treeBytes } from '../core/tree';
 import { readSettings, Settings, TypeRegistry } from '../debug/config';
 import { DapBackend, readMemory } from '../debug/dap';
 import { LocalEvalBackend } from '../core/localEval';
@@ -13,7 +13,7 @@ interface Item {
   section: Section;
   expr: string;
   state: ItemState;
-  resolved?: ResolvedImage;
+  resolved?: ResolvedNode;
   /** Locals found by probing (type not known up front) are dropped if they are not images. */
   probed?: boolean;
 }
@@ -277,9 +277,9 @@ export class ImageWatchController implements vscode.Disposable {
 
     await Promise.all(this.items.map(async item => {
       try {
-        const r = await resolveImage(backend, item.expr, ctx);
+        const r = await resolveTree(backend, item.expr, ctx, settings.defaultChannelOrder);
         item.resolved = r;
-        item.state = { id: item.id, section: item.section, expr: item.expr, status: 'ok', info: this.itemInfo(r, settings) };
+        item.state = { id: item.id, section: item.section, expr: item.expr, status: 'ok', info: this.itemInfo(r) };
       } catch (e) {
         item.resolved = undefined;
         const msg = e instanceof Error ? e.message : String(e);
@@ -296,20 +296,19 @@ export class ImageWatchController implements vscode.Disposable {
     this.postState();
   }
 
-  private itemInfo(r: ResolvedImage, settings: Settings): ItemInfo {
-    const info = r.info;
-    const fmt = info.channels.format;
-    const channels = fmt === 'NV12' || fmt === 'YUY2' ? 3 : info.channels.storedChannels * info.planes;
+  private itemInfo(r: ResolvedNode): ItemInfo {
+    const m = r.meta;
+    const leaf = r.kind === 'image' ? r.image : undefined;
     return {
-      width: info.width,
-      height: info.height,
-      channels,
-      elementType: info.elementType,
-      format: displayFormatFor(fmt, channels, settings.defaultChannelOrder),
-      bytes: totalByteLength(info),
-      typeName: r.typeName,
-      source: r.source,
-      range: info.range,
+      width: m.width,
+      height: m.height,
+      channels: m.channels,
+      elementType: m.elementType,
+      format: m.format,
+      bytes: treeBytes(r),
+      typeName: leaf ? leaf.typeName : `@${r.kind === 'op' ? r.name : ''}`,
+      source: leaf ? leaf.source : `operator on ${leaves(r).map(l => l.expr).join(', ')}`,
+      range: leaf?.info.range,
     };
   }
 
@@ -351,15 +350,15 @@ export class ImageWatchController implements vscode.Disposable {
       return;
     }
     const settings = readSettings();
-    const info = item.resolved.info;
-    const bytes = totalByteLength(info);
+    const bytes = treeBytes(item.resolved);
     if (bytes > settings.maxImageSizeMB * 1024 * 1024) {
       this.post(webview, { type: 'imageError', id, generation, error: `image is ${(bytes / 1048576).toFixed(1)} MB, above imageWatch.maxImageSizeMB (${settings.maxImageSizeMB})` });
       return;
     }
     let entry = this.pixelCache.get(id);
     if (!entry || entry.generation !== generation) {
-      entry = { generation, promise: this.fetchPixels(session, info, settings) };
+      const tree = item.resolved;
+      entry = { generation, promise: evaluateTree(tree, leaf => this.fetchPixels(session, leaf.info, settings)) };
       this.pixelCache.set(id, entry);
     }
     try {
@@ -394,7 +393,8 @@ export class ImageWatchController implements vscode.Disposable {
     const item = this.items.find(i => i.id === id);
     const session = vscode.debug.activeDebugSession;
     if (!item?.resolved || !session) return undefined;
-    return (await this.fetchPixels(session, item.resolved.info, readSettings())).packed;
+    const settings = readSettings();
+    return (await evaluateTree(item.resolved, leaf => this.fetchPixels(session, leaf.info, settings))).packed;
   }
 
   dispose(): void {

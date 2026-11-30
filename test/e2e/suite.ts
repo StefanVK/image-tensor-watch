@@ -58,6 +58,10 @@ export async function run(): Promise<void> {
   controller.addWatch('@mem(halfs, FLOAT16, 1, rawW, rawH, rawW * 2)');
   controller.addWatch('tdata');  // not an image: error expected
   controller.addWatch('&gray');  // pointer to image
+  controller.addWatch('@band(bgr, 2)');
+  controller.addWatch('@diff(ramp, result)');
+  controller.addWatch('@thresh(@fliph(gray), 100)');
+  controller.addWatch('@scale(depth, 0.001)');
 
   const program = path.join(folder.uri.fsPath, 'build', 'demo.exe');
   const config: vscode.DebugConfiguration = debuggerType === 'lldb'
@@ -168,6 +172,13 @@ export async function run(): Promise<void> {
   await expectPx('rgbArr', 3, 2, [60, 60, 128]);
   await expectPx('@mem(raw, FLOAT64, 1, rawW, rawH)', 3, 1, [11.5]);
   await expectPx('@mem(halfs, FLOAT16, 1, rawW, rawH, rawW * 2)', 8, 0, [1]);
+  expectInfo('@band(bgr, 2)', 64, 48, 'UINT8', 1);
+  await expectPx('@band(bgr, 2)', 10, 3, [215]);
+  expectInfo('@diff(ramp, result)', 64, 48, 'FLOAT32', 1);
+  await expectPx('@diff(ramp, result)', 63, 47, [1]);
+  await expectPx('@thresh(@fliph(gray), 100)', 0, 7, [0]);   // gray(63,7) = 3
+  await expectPx('@thresh(@fliph(gray), 100)', 30, 7, [255]); // gray(33,7) = 139
+  await expectPx('@scale(depth, 0.001)', 3, 2, [3.002]);
 
   {
     const tBig = Date.now();
