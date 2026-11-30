@@ -214,17 +214,28 @@ export async function run(): Promise<void> {
       controller.addWatch('rgbArr', true);   // shown in view 0
       await waitFor('rgbArr image sent', () => controller.stats.imagesSent > 0 && byExpr('rgbArr', 'watch')?.status === 'ok', 20000);
       await new Promise(r => setTimeout(r, 1500));
-      await vscode.commands.executeCommand('imageWatch.open');   // reveals and focuses the panel, like a right-click
-      await vscode.commands.executeCommand('imageWatch.ctx.copyValues', { hostId, viewIndex: 0 });
-      let clip = '';
-      for (let k = 0; k < 30 && !clip.startsWith('#'); k++) { await new Promise(r => setTimeout(r, 100)); clip = await vscode.env.clipboard.readText(); }
-      const firstRow = clip.split('\n')[1]?.split('\t').map(Number);
-      check('menu: copy visible values', clip.startsWith('# rgbArr channel 0') && !!firstRow && firstRow[0] === 0 && firstRow[1] === 20, clip.slice(0, 120));
-      const n0 = controller.stats.notifications.length;
-      await vscode.commands.executeCommand('imageWatch.ctx.copyImage', { hostId, viewIndex: 0 });
-      const note = await waitFor('copy image result', () => controller.stats.notifications.slice(n0).find(t => /image to the clipboard/.test(t)), 8000).catch(() => 'no result');
-      console.log(`  copy image: ${note}`);
-      check('menu: copy image', /^Copied 12×8 image/.test(note), note);
+      const clipboardFormats = async () => {
+        if (process.platform !== 'win32') return 'Bitmap';
+        const { execFileSync } = await import('child_process');
+        const ps = 'Add-Type -AssemblyName System.Windows.Forms; $i = [System.Windows.Forms.Clipboard]::GetImage(); (([System.Windows.Forms.Clipboard]::GetDataObject().GetFormats($false)) -join ", ") + " | " + $(if ($i) { "$($i.Width)x$($i.Height)" } else { "no image" })';
+        return execFileSync('powershell', ['-NoProfile', '-STA', '-Command', ps], { encoding: 'utf8' }).trim();
+      };
+      const copyImage = async (label: string) => {
+        await vscode.env.clipboard.writeText('-');
+        const n0 = controller.stats.notifications.length;
+        await vscode.commands.executeCommand('imageWatch.ctx.copyImage', { hostId, viewIndex: 0 });
+        const note = await waitFor('copy image result', () => controller.stats.notifications.slice(n0).find(t => /image to the clipboard/.test(t)), 20000).catch(() => 'no result');
+        const formats = await clipboardFormats();
+        console.log(`  copy image (${label}): ${note} | clipboard: ${formats}`);
+        check(`menu: copy image (${label})`, /^Copied 12×8 image/.test(note) && /Bitmap/.test(formats) && /12x8/.test(formats), `${note} | ${formats}`);
+      };
+      // After a VS Code context-menu click the webview is not focused: the extension host copies.
+      await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup');
+      await copyImage('webview not focused');
+      // With the webview focused the browser clipboard is used.
+      await vscode.commands.executeCommand('imageWatch.open');
+      await new Promise(r => setTimeout(r, 500));
+      await copyImage('webview focused');
     }
   }
 

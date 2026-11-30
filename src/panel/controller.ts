@@ -7,6 +7,7 @@ import { readSettings, Settings, TypeRegistry } from '../debug/config';
 import { DapBackend, readMemory } from '../debug/dap';
 import { LocalEvalBackend } from '../core/localEval';
 import { FromWebview, HostState, ItemInfo, ItemState, Section, ToWebview } from '../protocol';
+import { copyPngToClipboard } from './clipboard';
 
 interface Item {
   id: string;
@@ -145,6 +146,16 @@ export class ImageWatchController implements vscode.Disposable {
       case 'refresh': this.scheduleRefresh(0); break;
       case 'requestImage': await this.sendImage(webview, m.id, m.generation); break;
       case 'copy': await vscode.env.clipboard.writeText(m.text); break;
+      case 'copyImage': {
+        const notify = (level: 'info' | 'warning', text: string) => void this.onMessage(webview, { type: 'notify', level, text });
+        try {
+          await copyPngToClipboard(Buffer.from(m.dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
+          notify('info', `Copied ${m.width}\u00d7${m.height} image to the clipboard.`);
+        } catch (e) {
+          notify('warning', `Could not copy the image to the clipboard (${e instanceof Error ? e.message : e}). Use "Save as PNG" instead.`);
+        }
+        break;
+      }
       case 'notify':
         this.stats.notifications.push(m.text);
         if (m.level === 'warning') void vscode.window.showWarningMessage(m.text);

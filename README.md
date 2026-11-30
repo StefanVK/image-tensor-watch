@@ -61,8 +61,7 @@ Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)").
 4. Mouse wheel zooms around the cursor, drag pans, double-click or `F` fits, `1` is 1:1, `+`/`-`
    zoom, Ctrl+C copies the hovered pixel. **Link views** keeps zoom, pan and cursor in sync.
 5. Right-click an image for Copy Pixel Value, Copy Pixel Position and Value, Copy Image (as
-   displayed, 8-bit PNG), Copy Visible Values as Text (raw values of the visible region,
-   tab-separated, one block per channel, up to 1M values), Zoom to Fit, Zoom
+   displayed, 8-bit PNG), Zoom to Fit, Zoom
    1:1 and Save as PNG; right-click a list item to copy its expression, add a local to the watch
    list or remove a watch.
 

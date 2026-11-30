@@ -109,11 +109,6 @@
         "command": "imageWatch.ctx.copyImage",
         "title": "Copy Image",
         "category": "Image Watch"
-      },
-      {
-        "command": "imageWatch.ctx.copyValues",
-        "title": "Copy Visible Values as Text",
-        "category": "Image Watch"
       }
     ],
     "menus": {
@@ -180,10 +175,6 @@
         {
           "command": "imageWatch.ctx.copyImage",
           "when": "false"
-        },
-        {
-          "command": "imageWatch.ctx.copyValues",
-          "when": "false"
         }
       ],
       "view/title": [
@@ -218,11 +209,6 @@
           "command": "imageWatch.ctx.copyImage",
           "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasImage",
           "group": "1_copy@3"
-        },
-        {
-          "command": "imageWatch.ctx.copyValues",
-          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasImage",
-          "group": "1_copy@4"
         },
         {
           "command": "imageWatch.ctx.fit",
