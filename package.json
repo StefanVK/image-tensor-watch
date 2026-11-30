@@ -1,0 +1,32 @@
+{
+  "name": "image-watch",
+  "displayName": "Image Watch",
+  "description": "Watch window for in-memory images while debugging native code: natvis-driven custom types, linked viewports, pixel values on zoom.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Debuggers",
+    "Visualization"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p webview",
+    "test": "node build.mjs --tests && node --test out/test/unit/",
+    "test:e2e": "node build.mjs && node build.mjs --tests && node out/test/e2e/run.js",
+    "package": "node build.mjs --production && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.64",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3"
+  }
+}
