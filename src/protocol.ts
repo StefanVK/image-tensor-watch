@@ -41,7 +41,9 @@ export type ToWebview =
     }
   | { type: 'imageError'; id: string; generation: number; error: string }
   | { type: 'show'; id: string; newView?: boolean }
-  | { type: 'saved'; path: string };
+  | { type: 'saved'; path: string }
+  /** A command chosen from the webview context menu over an image view. */
+  | { type: 'contextCommand'; command: string; hostId: string; viewIndex: number };
 
 export type FromWebview =
   | { type: 'ready' }

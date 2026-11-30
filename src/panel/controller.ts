@@ -118,6 +118,11 @@ export class ImageWatchController implements vscode.Disposable {
     };
   }
 
+  /** Sends a message to every open Image Watch webview. */
+  broadcast(msg: ToWebview): void {
+    this.post(undefined, msg);
+  }
+
   postState(webview?: vscode.Webview): void {
     this.post(webview, { type: 'state', state: this.hostState() });
   }

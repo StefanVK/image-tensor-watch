@@ -24,6 +24,7 @@ interface Persisted {
 }
 
 class App implements ViewHost {
+  readonly hostId = Math.random().toString(36).slice(2);
   private state: HostState = { generation: 0, debugging: false, running: false, items: [] };
   private readonly images = new Map<string, LoadedImage>();
   private readonly errors = new Map<string, { generation: number; error: string }>();
@@ -203,6 +204,9 @@ class App implements ViewHost {
         break;
       }
       case 'saved': break;
+      case 'contextCommand':
+        if (m.hostId === this.hostId) this.views[m.viewIndex]?.runMenuCommand(m.command);
+        break;
     }
   }
 
@@ -353,6 +357,10 @@ class App implements ViewHost {
       row.append(button('×', 'Remove', () => this.post({ type: 'removeWatch', id: it.id }), 'remove'));
       name.addEventListener('dblclick', e => { e.stopPropagation(); this.editWatch(it, name); });
     }
+    row.dataset.vscodeContext = JSON.stringify({
+      webviewSection: 'item', preventDefaultContextMenuItems: true,
+      itemId: it.id, expr: it.expr, isWatch: it.section === 'watch',
+    });
     row.addEventListener('click', () => this.assign(this.views[this.active], it.id));
     row.addEventListener('dragstart', e => {
       e.dataTransfer?.setData('application/x-imagewatch-item', it.id);
@@ -363,6 +371,8 @@ class App implements ViewHost {
 
   private editWatch(it: ItemState, name: HTMLElement): void {
     const input = el('input', { class: 'edit-input', type: 'text', spellcheck: 'false' });
+    // Keep the default Cut/Copy/Paste menu while renaming.
+    input.dataset.vscodeContext = JSON.stringify({ webviewSection: 'input', preventDefaultContextMenuItems: false });
     this.editing = true;
     input.value = it.expr;
     name.replaceWith(input);

@@ -192,6 +192,20 @@ export async function run(): Promise<void> {
     check('pixel big(2047,5)', !!big && near(px(big, 2047, 5)[0], 1) && near(px(big, 1024, 2047)[0], 1024 / 2047));
   }
 
+  // Context-menu commands handled by the extension (the webview passes its data-vscode-context).
+  {
+    await vscode.commands.executeCommand('imageWatch.ctx.copyExpr', { expr: 'depth' });
+    check('menu: copy expression', (await vscode.env.clipboard.readText()) === 'depth');
+    await vscode.commands.executeCommand('imageWatch.ctx.addToWatch', { expr: 'depth' });
+    const w = byExpr('depth', 'watch');
+    check('menu: add to watch', !!w);
+    await vscode.commands.executeCommand('imageWatch.ctx.removeWatch', { itemId: w?.id });
+    check('menu: remove from watch', !byExpr('depth', 'watch'));
+    const menus = (ext.packageJSON.contributes.menus['webview/context'] ?? []) as { command: string }[];
+    const known = new Set((await vscode.commands.getCommands(true)).filter(c => c.startsWith('imageWatch.ctx.')));
+    check('menu: all webview/context commands registered', menus.length > 0 && menus.every(m => known.has(m.command)));
+  }
+
   // Dump images for the webview harness.
   if (outDir) {
     const dump: Record<string, unknown>[] = [];

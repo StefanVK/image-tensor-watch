@@ -60,6 +60,9 @@ Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)").
    a watch expression to edit it.
 4. Mouse wheel zooms around the cursor, drag pans, double-click or `F` fits, `1` is 1:1, `+`/`-`
    zoom, Ctrl+C copies the hovered pixel. **Link views** keeps zoom, pan and cursor in sync.
+5. Right-click an image for Copy Pixel Value, Copy Pixel Position and Value, Zoom to Fit, Zoom
+   1:1 and Save as PNG; right-click a list item to copy its expression, add a local to the watch
+   list or remove a watch.
 
 ## Custom image types
 
@@ -176,6 +179,7 @@ npm test               # unit tests (node:test)
 npm run test:e2e       # builds samples/demo with MSVC and debugs it in a real VS Code with cppvsdbg
 node out/test/e2e/run.js lldb      # same with CodeLLDB
 node test/harness/make.mjs && node test/harness/shoot.mjs   # webview screenshots from e2e data
+node test/harness/menu-check.mjs   # context menu, webview side
 ```
 
 The e2e runner uses the installed VS Code (`VSCODE_PATH` to override) and links the C/C++ and

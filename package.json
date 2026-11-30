@@ -64,6 +64,46 @@
         "command": "imageWatch.reloadTypes",
         "title": "Reload natvis / Type Descriptors",
         "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.copyPixel",
+        "title": "Copy Pixel Value",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.copyPixelWithPos",
+        "title": "Copy Pixel Position and Value",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.fit",
+        "title": "Zoom to Fit",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.zoom1",
+        "title": "Zoom 1:1",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.savePng",
+        "title": "Save as PNG...",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.copyExpr",
+        "title": "Copy Expression",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.addToWatch",
+        "title": "Add to Watch",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.ctx.removeWatch",
+        "title": "Remove from Watch",
+        "category": "Image Watch"
       }
     ],
     "menus": {
@@ -94,6 +134,38 @@
         {
           "command": "imageWatch.addSelection",
           "when": "inDebugMode && editorTextFocus"
+        },
+        {
+          "command": "imageWatch.ctx.copyPixel",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.copyPixelWithPos",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.fit",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.zoom1",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.savePng",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.copyExpr",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.addToWatch",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.ctx.removeWatch",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -111,6 +183,48 @@
           "command": "imageWatch.open",
           "when": "view == imageWatch.view",
           "group": "navigation@3"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "imageWatch.ctx.copyPixel",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasPixel",
+          "group": "1_copy@1"
+        },
+        {
+          "command": "imageWatch.ctx.copyPixelWithPos",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasPixel",
+          "group": "1_copy@2"
+        },
+        {
+          "command": "imageWatch.ctx.fit",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasImage",
+          "group": "2_zoom@1"
+        },
+        {
+          "command": "imageWatch.ctx.zoom1",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasImage",
+          "group": "2_zoom@2"
+        },
+        {
+          "command": "imageWatch.ctx.savePng",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'image' && hasImage",
+          "group": "3_save@1"
+        },
+        {
+          "command": "imageWatch.ctx.copyExpr",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'item'",
+          "group": "1_copy@1"
+        },
+        {
+          "command": "imageWatch.ctx.addToWatch",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'item' && !isWatch",
+          "group": "2_watch@1"
+        },
+        {
+          "command": "imageWatch.ctx.removeWatch",
+          "when": "(webviewId == 'imageWatch' || webviewId == 'imageWatch.view') && webviewSection == 'item' && isWatch",
+          "group": "2_watch@2"
         }
       ]
     },

@@ -27,6 +27,13 @@ const scenarios = {
     views: [{ itemId: id('bgr'), viewport: { cx: 6, cy: 4, scale: 64 } }, { itemId: id('gray'), viewport: { cx: 6, cy: 4, scale: 64 } }],
     hover: { view: 0, x: 0.45, y: 0.5 },
   },
+  // Right-click a pixel and run the context-menu commands (checked by test/harness/menu-check.mjs).
+  menu: {
+    layout: '2h', linked: true,
+    views: [{ itemId: id('bgr'), viewport: { cx: 6, cy: 4, scale: 64 } }, { itemId: id('gray'), viewport: { cx: 6, cy: 4, scale: 64 } }],
+    hover: { view: 0, x: 0.45, y: 0.5 },
+    menuTest: true,
+  },
   float: {
     layout: '2v', linked: false,
     views: [
@@ -54,11 +61,14 @@ for (const [name, sc] of Object.entries(scenarios)) {
 const DUMP = ${JSON.stringify(dump)};
 const PERSISTED = ${JSON.stringify(persisted)};
 const HOVER = ${JSON.stringify(sc.hover ?? null)};
+const MENU_TEST = ${JSON.stringify(!!sc.menuTest)};
+window.__posted = [];
 function b64(s) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
 window.acquireVsCodeApi = () => ({
   getState: () => PERSISTED,
   setState: () => {},
   postMessage: m => {
+    if (m.type !== 'requestImage') window.__posted.push(m.type === 'savePng' ? { type: m.type, name: m.name, png: m.dataUrl.slice(0, 22) } : m);
     if (m.type === 'ready') {
       const items = DUMP.map(d => ({ id: d.id, section: d.section, expr: d.expr, status: 'ok', info: d.info }));
       items.unshift({ id: 'w:1', section: 'watch', expr: '@mem(raw, FLOAT64, 1, rawW, rawH)', status: 'error', error: 'identifier "raw" is undefined' });
@@ -74,6 +84,23 @@ setTimeout(() => {
   const c = document.querySelectorAll('.view-canvas')[HOVER.view];
   const r = c.getBoundingClientRect();
   c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width * HOVER.x, clientY: r.top + r.height * HOVER.y, bubbles: true }));
+  if (!MENU_TEST) return;
+  setTimeout(() => {
+    c.dispatchEvent(new MouseEvent('contextmenu', { clientX: r.left + r.width * HOVER.x, clientY: r.top + r.height * HOVER.y, bubbles: true, cancelable: true }));
+    const wrap = c.closest('[data-vscode-context]');
+    const ctx = JSON.parse(wrap.dataset.vscodeContext);
+    const rowCtx = JSON.parse(document.querySelector('.item[data-vscode-context]').dataset.vscodeContext);
+    for (const command of ['copyPixel', 'copyPixelWithPos', 'savePng']) {
+      window.postMessage({ type: 'contextCommand', command, hostId: ctx.hostId, viewIndex: ctx.viewIndex }, '*');
+    }
+    window.postMessage({ type: 'contextCommand', command: 'copyPixel', hostId: 'other-webview', viewIndex: 0 }, '*');
+    setTimeout(() => {
+      const pre = document.createElement('pre');
+      pre.id = 'menu-result';
+      pre.textContent = JSON.stringify({ ctx, rowCtx, posted: window.__posted.filter(m => m.type !== 'ready') });
+      document.body.append(pre);
+    }, 300);
+  }, 200);
 }, 400);`;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${theme}\n${css}</style></head>
 <body><div id="app"></div><script>${mock}</script><script>${js}</script></body></html>`;

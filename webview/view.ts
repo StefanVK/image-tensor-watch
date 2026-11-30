@@ -38,6 +38,8 @@ export interface ViewHost {
   onSave(v: ImageView): void;
   onCopy(text: string): void;
   labelFor(id: string): string;
+  /** Identifies this webview in context-menu commands (several webviews may be open). */
+  readonly hostId: string;
 }
 
 const MIN_SCALE = 1 / 64;
@@ -67,6 +69,10 @@ export class ImageView {
   /** Hovered pixel, possibly mirrored from a linked view. */
   hover: { x: number; y: number } | undefined;
   private needsFit = true;
+  private wrap!: HTMLElement;
+  /** Pixel under the cursor when the context menu was opened. */
+  private menuPixel: { x: number; y: number } | undefined;
+  private menuContextKey = '';
   private bitmap: { key: string; canvas: HTMLCanvasElement; rgba: Uint8ClampedArray } | undefined;
   private drag: { x: number; y: number; cx: number; cy: number } | undefined;
   private mouse: { x: number; y: number } | undefined;
@@ -114,12 +120,14 @@ export class ImageView {
     this.statusRight = el('span', { class: 'status-right' });
     const status = el('div', { class: 'view-status' }, this.statusLeft, this.statusRight);
     const wrap = el('div', { class: 'canvas-wrap' }, this.canvas, this.overlay);
+    this.wrap = wrap;
     this.el = el('div', { class: 'view' }, header, wrap, status);
     this.fontFamily = getComputedStyle(document.body).getPropertyValue('--vscode-editor-font-family').trim() || 'monospace';
 
     new ResizeObserver(() => this.requestDraw()).observe(wrap);
     this.el.addEventListener('mousedown', () => this.host.onActivate(this), true);
     this.bindPointer(wrap);
+    this.updateMenuContext();
     this.bindDrop();
     this.syncControls();
   }
@@ -147,6 +155,7 @@ export class ImageView {
     this.image = image;
     this.bitmap = undefined;
     if (image) this.message = undefined;
+    this.updateMenuContext();
     this.syncControls();
     this.requestDraw();
   }
@@ -303,6 +312,12 @@ export class ImageView {
       if (!this.drag) { this.hover = undefined; this.host.onHover(this, undefined); this.requestDraw(); this.updateStatus(); }
     });
     c.addEventListener('dblclick', () => this.fit(true));
+    c.addEventListener('contextmenu', e => {
+      const r = c.getBoundingClientRect();
+      this.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+      this.updateHover();
+      this.menuPixel = this.hover;
+    });
     c.addEventListener('keydown', e => {
       if (e.key === 'f' || e.key === 'F') this.fit(true);
       else if (e.key === '1') this.zoomTo(1);
@@ -340,8 +355,49 @@ export class ImageView {
       this.hover = px;
       this.host.onHover(this, px);
       this.requestDraw();
+      this.updateMenuContext();
     }
     this.updateStatus();
+  }
+
+  /** Context for VS Code's webview context menu (see "webview/context" in package.json). */
+  private updateMenuContext(): void {
+    const ctx = {
+      webviewSection: 'image',
+      preventDefaultContextMenuItems: true,
+      hostId: this.host.hostId,
+      viewIndex: this.index,
+      hasImage: !!this.image,
+      hasPixel: !!this.image && !!this.hover,
+    };
+    const key = JSON.stringify(ctx);
+    if (key !== this.menuContextKey) {
+      this.menuContextKey = key;
+      this.wrap.dataset.vscodeContext = key;
+    }
+  }
+
+  /** Runs a context-menu command for this view. */
+  runMenuCommand(command: string): void {
+    const px = this.menuPixel ?? this.hover;
+    switch (command) {
+      case 'copyPixel': if (px) this.host.onCopy(this.pixelValueText(px)); break;
+      case 'copyPixelWithPos': if (px) this.host.onCopy(`(${px.x}, ${px.y}) ${this.pixelValueText(px)}`); break;
+      case 'fit': this.fit(true); break;
+      case 'zoom1': this.zoomTo(1); break;
+      case 'savePng': this.host.onSave(this); break;
+    }
+  }
+
+  /** Full-precision values of a pixel, comma separated. */
+  private pixelValueText(px: { x: number; y: number }): string {
+    const img = this.image;
+    if (!img || px.x >= img.info.width || px.y >= img.info.height) return '';
+    const t = img.info.elementType;
+    const digits = t === 'FLOAT64' ? 17 : 9;
+    return this.pixelValues(px.x, px.y)
+      .map(v => (isFloatType(t) && Number.isFinite(v) ? String(Number(v.toPrecision(digits))) : formatValue(v, isFloatType(t))))
+      .join(', ');
   }
 
   /** Mirrors the hovered pixel of a linked view. */
@@ -362,9 +418,7 @@ export class ImageView {
 
   private pixelText(): string | undefined {
     if (!this.image || !this.hover) return undefined;
-    const isF = isFloatType(this.image.info.elementType);
-    const vals = this.pixelValues(this.hover.x, this.hover.y).map(v => formatValue(v, isF, 7));
-    return `(${this.hover.x}, ${this.hover.y}) ${vals.join(', ')}`;
+    return `(${this.hover.x}, ${this.hover.y}) ${this.pixelValueText(this.hover)}`;
   }
 
   updateStatus(): void {

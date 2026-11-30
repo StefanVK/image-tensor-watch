@@ -68,6 +68,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<ImageW
     vscode.commands.registerCommand('imageWatch.reloadTypes', () => registry.reload()),
   );
 
+  // Webview context menu ("webview/context"): VS Code passes the element's data-vscode-context.
+  interface MenuContext { hostId?: string; viewIndex?: number; itemId?: string; expr?: string }
+  for (const command of ['copyPixel', 'copyPixelWithPos', 'fit', 'zoom1', 'savePng']) {
+    context.subscriptions.push(vscode.commands.registerCommand(`imageWatch.ctx.${command}`, (ctx?: MenuContext) => {
+      if (ctx?.hostId === undefined || ctx.viewIndex === undefined) return;
+      controller.broadcast({ type: 'contextCommand', command, hostId: ctx.hostId, viewIndex: ctx.viewIndex });
+    }));
+  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand('imageWatch.ctx.copyExpr', (ctx?: MenuContext) => {
+      if (ctx?.expr) void vscode.env.clipboard.writeText(ctx.expr);
+    }),
+    vscode.commands.registerCommand('imageWatch.ctx.addToWatch', (ctx?: MenuContext) => {
+      if (ctx?.expr) controller.addWatch(ctx.expr);
+    }),
+    vscode.commands.registerCommand('imageWatch.ctx.removeWatch', (ctx?: MenuContext) => {
+      if (ctx?.itemId) controller.removeWatch(ctx.itemId);
+    }),
+  );
+
   await registry.reload();
   return { controller, registry };
 }
