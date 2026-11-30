@@ -46,7 +46,8 @@ test('local evaluation of natvis-style expressions', async () => {
   assert.equal(await v('(img).type == PixType::F32'), '1');
   assert.equal(await v('(img).type == PixType::U8'), '0');
   assert.equal(await v('(img).type == 2'), '1');
-  assert.equal(await v('(img).ch'), '3');
+  assert.equal(await v('(img).ch'), "3 '\\x3'"); // member path: the debugger's own value
+  assert.equal(await v('(img).ch + 0'), '3');
   assert.equal(await v('(img).scale * 4'), '2');
   assert.equal(await v('(unsigned long long)((img).data)'), String(0x213d5e2a080));
   assert.equal(await v('(void*)(img).lldbData'), '0x1f8a47b7d60');

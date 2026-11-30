@@ -16,6 +16,8 @@ interface Item {
   resolved?: ResolvedNode;
   /** Locals found by probing (type not known up front) are dropped if they are not images. */
   probed?: boolean;
+  /** Generation `resolved`/`state` belong to; older items are reported as pending. */
+  gen?: number;
 }
 
 interface WatchEntry { id: string; expr: string }
@@ -36,6 +38,10 @@ export class ImageWatchController implements vscode.Disposable {
   private refreshChain: Promise<void> = Promise.resolve();
   private readonly disposables: vscode.Disposable[] = [];
   private pendingShow: { id: string; newView?: boolean } | undefined;
+  /** Locals of the last refresh, to rebuild the item list when watches change. */
+  private lastLocals: { expr: string; probed: boolean }[] = [];
+  /** Cancels memory reads of a superseded generation. */
+  private readToken = { cancelled: false };
   /** Counters for tests. */
   readonly stats = { ready: 0, imagesSent: 0, refreshes: 0, lastRefreshMs: 0, lastLocalsMs: 0 };
 
@@ -105,7 +111,10 @@ export class ImageWatchController implements vscode.Disposable {
       generation: this.generation,
       debugging: this.debugging,
       running: this.running,
-      items: this.items.map(i => i.state),
+      items: this.items.map(i =>
+        i.gen === this.generation || i.state.status === 'unavailable'
+          ? i.state
+          : { id: i.id, section: i.section, expr: i.expr, status: 'pending' as const }),
     };
   }
 
@@ -123,7 +132,7 @@ export class ImageWatchController implements vscode.Disposable {
       case 'addWatch': this.addWatch(m.expr); break;
       case 'editWatch': {
         const w = this.watches.find(x => x.id === m.id);
-        if (w && m.expr.trim()) { w.expr = m.expr.trim(); this.saveWatches(); this.scheduleRefresh(0); }
+        if (w && m.expr.trim()) { w.expr = m.expr.trim(); this.saveWatches(); this.watchesChanged(); }
         break;
       }
       case 'removeWatch': this.removeWatch(m.id); break;
@@ -159,26 +168,34 @@ export class ImageWatchController implements vscode.Disposable {
       this.watches.push(w);
       this.saveWatches();
     }
+    this.watchesChanged();
     if (show) {
-      this.pendingShow = { id: w.id };
-      this.post(undefined, { type: 'show', id: w.id });
+      // Deliver once: to the open webviews, or to the first one that becomes ready.
+      if (this.hosts.size) this.post(undefined, { type: 'show', id: w.id });
+      else this.pendingShow = { id: w.id };
     }
-    this.scheduleRefresh(0);
     return w.id;
   }
 
   removeWatch(id: string): void {
     this.watches = this.watches.filter(w => w.id !== id);
     this.saveWatches();
-    this.items = this.items.filter(i => i.id !== id);
-    this.postState();
+    if (this.pendingShow?.id === id) this.pendingShow = undefined;
+    this.watchesChanged();
   }
 
   clearWatches(): void {
     this.watches = [];
     this.saveWatches();
-    this.items = this.items.filter(i => i.section !== 'watch');
+    this.pendingShow = undefined;
+    this.watchesChanged();
+  }
+
+  /** Shows watch list changes right away (new items pending) and re-evaluates. */
+  private watchesChanged(): void {
+    this.rebuildItems(this.lastLocals);
     this.postState();
+    this.scheduleRefresh(0);
   }
 
   private saveWatches(): void {
@@ -244,6 +261,7 @@ export class ImageWatchController implements vscode.Disposable {
       this.running = false;
       this.generation++;
       this.pixelCache.clear();
+      this.lastLocals = [];
       this.rebuildItems([]);
       for (const i of this.items) { i.resolved = undefined; i.state = { ...i.state, status: 'unavailable', error: undefined, info: undefined }; }
       this.postState();
@@ -256,6 +274,8 @@ export class ImageWatchController implements vscode.Disposable {
     }
     this.running = false;
     const gen = ++this.generation;
+    this.readToken.cancelled = true;
+    this.readToken = { cancelled: false };
     this.stats.refreshes++;
     const tRefresh = Date.now();
     this.pixelCache.clear();
@@ -273,15 +293,18 @@ export class ImageWatchController implements vscode.Disposable {
     }
     this.stats.lastLocalsMs = Date.now() - tRefresh;
     if (gen !== this.generation) return;
+    this.lastLocals = locals;
     this.rebuildItems(locals);
 
     await Promise.all(this.items.map(async item => {
       try {
         const r = await resolveTree(backend, item.expr, ctx, settings.defaultChannelOrder);
         item.resolved = r;
+        item.gen = gen;
         item.state = { id: item.id, section: item.section, expr: item.expr, status: 'ok', info: this.itemInfo(r) };
       } catch (e) {
         item.resolved = undefined;
+        item.gen = gen;
         const msg = e instanceof Error ? e.message : String(e);
         const notImage = e instanceof ResolveError && e.notAnImage;
         item.state = { id: item.id, section: item.section, expr: item.expr, status: 'error', error: msg };
@@ -345,8 +368,10 @@ export class ImageWatchController implements vscode.Disposable {
     if (generation !== this.generation) return; // the webview will re-request for the new generation
     const item = this.items.find(i => i.id === id);
     const session = vscode.debug.activeDebugSession;
-    if (!item?.resolved || !session || item.state.status !== 'ok' || !item.state.info) {
-      this.post(webview, { type: 'imageError', id, generation, error: item?.state.error ?? 'not available' });
+    if (!item || item.gen !== generation) return; // not re-resolved yet; a state post follows
+    const info = item.state.info;
+    if (!item.resolved || !session || item.state.status !== 'ok' || !info) {
+      this.post(webview, { type: 'imageError', id, generation, error: item.state.error ?? 'not available' });
       return;
     }
     const settings = readSettings();
@@ -358,7 +383,8 @@ export class ImageWatchController implements vscode.Disposable {
     let entry = this.pixelCache.get(id);
     if (!entry || entry.generation !== generation) {
       const tree = item.resolved;
-      entry = { generation, promise: evaluateTree(tree, leaf => this.fetchPixels(session, leaf.info, settings)) };
+      const token = this.readToken;
+      entry = { generation, promise: evaluateTree(tree, leaf => this.fetchPixels(session, leaf.info, settings, token)) };
       this.pixelCache.set(id, entry);
     }
     try {
@@ -366,17 +392,18 @@ export class ImageWatchController implements vscode.Disposable {
       if (generation !== this.generation) return;
       const buf = packed.data.buffer as ArrayBuffer;
       this.stats.imagesSent++;
-      this.post(webview, { type: 'image', id, generation, info: item.state.info, buffer: buf, partial });
+      this.post(webview, { type: 'image', id, generation, info, buffer: buf, partial });
     } catch (e) {
-      this.pixelCache.delete(id);
+      if (this.pixelCache.get(id) === entry) this.pixelCache.delete(id);
+      if (generation !== this.generation) return;
       this.post(webview, { type: 'imageError', id, generation, error: e instanceof Error ? e.message : String(e) });
     }
   }
 
-  private async fetchPixels(session: vscode.DebugSession, info: ImageInfo, settings: Settings): Promise<{ packed: PackedImage; partial: boolean }> {
+  private async fetchPixels(session: vscode.DebugSession, info: ImageInfo, settings: Settings, token?: { cancelled: boolean }): Promise<{ packed: PackedImage; partial: boolean }> {
     const t0 = Date.now();
     const chunk = Math.max(4, settings.readChunkKB) * 1024;
-    const planes = await Promise.all(planeLayouts(info).map(p => readMemory(session, p.address, p.byteLength, chunk)));
+    const planes = await Promise.all(planeLayouts(info).map(p => readMemory(session, p.address, p.byteLength, chunk, token)));
     const packed = packImage(info, planes.map(p => p.bytes));
     const unreadable = planes.reduce((a, p) => a + p.unreadable, 0);
     this.log.appendLine(`read ${info.width}x${info.height} ${info.elementType}x${packed.channels} (${totalByteLength(info)} bytes) in ${Date.now() - t0} ms${unreadable ? `, ${unreadable} unreadable bytes` : ''}`);

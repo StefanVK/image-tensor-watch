@@ -147,6 +147,10 @@ int main() {
   mat.step.buf[1] = 2 * sizeof(float);
   mat.step.p = mat.step.buf;
   cv::Mat* matPtr = &mat;
+  struct Holder {
+    cv::Mat* mat;
+    Image img;
+  } holder{matPtr, bgr};
 
   float kernel[16][16];
   for (int y = 0; y < 16; ++y)

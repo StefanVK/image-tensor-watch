@@ -11,7 +11,7 @@ const vscode = acquireVsCodeApi();
 
 type Layout = '1' | '2h' | '2v' | '4';
 const VIEW_COUNT: Record<Layout, number> = { '1': 1, '2h': 2, '2v': 2, '4': 4 };
-const THUMB_MAX_BYTES = 32 * 1024 * 1024;
+const THUMB_MAX_BYTES = 8 * 1024 * 1024;
 const THUMB = 40;
 
 interface Persisted {
@@ -35,6 +35,10 @@ class App implements ViewHost {
   private linked = true;
   private sidebarWidth = 220;
   private sidebarHidden = false;
+  /** Last known expression per item id (for views whose item went away). */
+  private readonly knownExprs = new Map<string, string>();
+  /** A watch expression is being renamed: don't rebuild the list under the input. */
+  private editing = false;
 
   private readonly root: HTMLElement;
   private readonly sidebar: HTMLElement;
@@ -184,6 +188,7 @@ class App implements ViewHost {
         break;
       }
       case 'imageError':
+        if (m.generation !== this.state.generation) break;
         this.errors.set(m.id, { generation: m.generation, error: m.error });
         for (const v of this.views) if (v.itemId === m.id) { v.setImage(undefined); v.setMessage(m.error); }
         this.renderList();
@@ -205,6 +210,7 @@ class App implements ViewHost {
     const genChanged = s.generation !== this.state.generation;
     this.state = s;
     const byId = new Map(s.items.map(i => [i.id, i]));
+    for (const i of s.items) this.knownExprs.set(i.id, i.expr);
     // Drop cached data for items that are gone.
     for (const id of [...this.images.keys()]) if (!byId.has(id)) { this.images.delete(id); this.thumbs.delete(id); }
 
@@ -213,7 +219,7 @@ class App implements ViewHost {
       const it = byId.get(v.itemId);
       if (!it) {
         v.setImage(undefined);
-        v.setMessage(s.debugging ? `${v.itemId.replace(/^[lw]:/, '')}: not available in this frame` : 'No debug session');
+        v.setMessage(s.debugging ? `${this.labelFor(v.itemId)}: not available in this frame` : 'No debug session');
         continue;
       }
       if (it.status === 'error') { v.setImage(undefined); v.setMessage(`${it.expr}: ${it.error}`); }
@@ -253,7 +259,9 @@ class App implements ViewHost {
   }
 
   private assign(v: ImageView, id: string): void {
-    const img = this.images.get(id);
+    const it0 = this.item(id);
+    // Cached pixels are only shown while the item is valid (or being re-evaluated).
+    const img = it0 && (it0.status === 'ok' || it0.status === 'pending') ? this.images.get(id) : undefined;
     v.setItem(id, img, this.linked && this.visibleViews().some(o => o !== v && o.image));
     if (this.linked) {
       const other = this.visibleViews().find(o => o !== v && o.image);
@@ -262,7 +270,11 @@ class App implements ViewHost {
     if (!img) {
       const it = this.item(id);
       const err = this.errors.get(id);
-      v.setMessage(it?.status === 'error' ? `${it.expr}: ${it.error}` : err?.error ?? 'Loading…');
+      v.setMessage(
+        it?.status === 'error' ? `${it.expr}: ${it.error}`
+          : it?.status === 'unavailable' || !it ? (this.state.debugging ? 'Not available' : 'No debug session')
+            : it.status === 'pending' ? 'Evaluating…'
+              : err && err.generation === this.state.generation ? err.error : 'Loading…');
     }
     this.requestNeeded();
     this.renderList();
@@ -286,7 +298,7 @@ class App implements ViewHost {
   onOptionsChange(): void { this.persist(); }
   onDropItem(v: ImageView, id: string): void { this.assign(v, id); }
   onCopy(text: string): void { this.post({ type: 'copy', text }); }
-  labelFor(id: string): string { return this.item(id)?.expr ?? id.replace(/^[lw]:/, ''); }
+  labelFor(id: string): string { return this.item(id)?.expr ?? this.knownExprs.get(id) ?? id.replace(/^l:/, ''); }
 
   onSave(v: ImageView): void {
     const c = v.renderedCanvas();
@@ -304,6 +316,7 @@ class App implements ViewHost {
   // List
 
   private renderList(): void {
+    if (this.editing) return;
     const sections: [string, ItemState[]][] = [
       ['Watch', this.state.items.filter(i => i.section === 'watch')],
       ['Locals', this.state.items.filter(i => i.section === 'locals')],
@@ -322,7 +335,7 @@ class App implements ViewHost {
   }
 
   private renderItem(it: ItemState, shown: boolean, active: boolean): HTMLElement {
-    const thumb = this.thumbnail(it.id);
+    const thumb = it.status === 'ok' || it.status === 'pending' ? this.thumbnail(it.id) : undefined;
     const name = el('div', { class: 'name', title: it.expr }, it.expr);
     let desc: string;
     const err = this.errors.get(it.id);
@@ -350,6 +363,7 @@ class App implements ViewHost {
 
   private editWatch(it: ItemState, name: HTMLElement): void {
     const input = el('input', { class: 'edit-input', type: 'text', spellcheck: 'false' });
+    this.editing = true;
     input.value = it.expr;
     name.replaceWith(input);
     input.focus();
@@ -358,6 +372,7 @@ class App implements ViewHost {
     const finish = (commit: boolean) => {
       if (done) return;
       done = true;
+      this.editing = false;
       if (commit && input.value.trim() && input.value.trim() !== it.expr) this.post({ type: 'editWatch', id: it.id, expr: input.value.trim() });
       this.renderList();
     };

@@ -34,6 +34,7 @@ export function validateImageInfo(info: ImageInfo): string | undefined {
   if (info.data.length !== 1 && info.data.length !== info.planes) return 'number of data pointers must be 1 or [planes]';
   if (info.stride.length !== 1 && info.stride.length !== info.planes) return 'number of strides must be 1 or [planes]';
   if (info.data.some(d => d === 0n)) return 'data pointer is null';
+  if (info.stride.some(st => !Number.isInteger(st) || st <= 0)) return `invalid stride ${info.stride.join(', ')}`;
   for (const p of planeLayouts(info)) {
     const rowBytes = p.width * p.channels * ELEMENT_SIZE[info.elementType];
     if (p.stride < rowBytes) return `stride ${p.stride} is smaller than a row (${rowBytes} bytes)`;
@@ -48,7 +49,8 @@ export function planeLayouts(info: ImageInfo): PlaneLayout[] {
   const dims: { w: number; h: number; c: number }[] = [];
   if (fmt === 'NV12') {
     dims.push({ w: info.width, h: info.height, c: 1 });
-    dims.push({ w: Math.ceil(info.width / 2), h: Math.ceil(info.height / 2), c: 2 });
+    // Interleaved UV at half resolution; an odd last column reuses the previous UV pair.
+    dims.push({ w: Math.max(1, Math.floor(info.width / 2)), h: Math.ceil(info.height / 2), c: 2 });
   } else {
     for (let p = 0; p < info.planes; p++) dims.push({ w: info.width, h: info.height, c: info.channels.storedChannels });
   }
@@ -162,7 +164,7 @@ export function packImage(info: ImageInfo, planeBytes: Uint8Array[]): PackedImag
       for (let x = 0; x < w; x++) {
         const o = (y * w + x) * 3;
         out[o] = reads[0](y * Y.stride + x * esz);
-        const uvOff = (y >> 1) * UV.stride + (x >> 1) * 2 * esz;
+        const uvOff = (y >> 1) * UV.stride + Math.min(x >> 1, UV.width - 1) * 2 * esz;
         out[o + 1] = reads[1](uvOff);
         out[o + 2] = reads[1](uvOff + esz);
       }
@@ -175,7 +177,9 @@ export function packImage(info: ImageInfo, planeBytes: Uint8Array[]): PackedImag
         const row = y * P.stride;
         out[o] = reads[0](row + x * 2 * esz);
         out[o + 1] = reads[0](row + ((x & ~1) * 2 + 1) * esz);
-        out[o + 2] = x + 1 - (x & 1) < w ? reads[0](row + ((x | 1) * 2 + 1) * esz) : 0;
+        // Odd width: the last pixel has no partner; reuse the previous pair's V.
+        const vx = (x | 1) < w ? (x | 1) : x - 1;
+        out[o + 2] = vx >= 0 ? reads[0](row + (vx * 2 + 1) * esz) : 0;
       }
     }
   } else {

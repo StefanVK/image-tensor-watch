@@ -44,7 +44,7 @@ export function tokenize(s: string): Tok[] {
     if ((m = rest.match(/^\s+/))) out.push({ kind: 'ws', text: m[0] });
     else if ((m = rest.match(/^\$T\d+/))) out.push({ kind: 'tparam', text: m[0] });
     else if ((m = rest.match(/^[A-Za-z_$][\w$]*/))) out.push({ kind: 'id', text: m[0] });
-    else if ((m = rest.match(/^(0[xX][0-9a-fA-F']+|(\d[\d']*\.?[\d']*|\.\d+)([eE][-+]?\d+)?)[uUlLfF]*/))) out.push({ kind: 'num', text: m[0] });
+    else if ((m = rest.match(/^(0[xX][0-9a-fA-F']+|0[bB][01']+|(\d[\d']*\.?[\d']*|\.\d+)([eE][-+]?\d+)?)[uUlLfF]*/))) out.push({ kind: 'num', text: m[0] });
     else if (c === '"' || c === "'") {
       let j = i + 1;
       while (j < s.length && s[j] !== c) { if (s[j] === '\\') j++; j++; }
@@ -131,6 +131,11 @@ function typeIdParenEnd(toks: Tok[], open: number): number {
 export interface RewriteOptions {
   /** Template arguments for $T1, $T2, ... */
   templateArgs?: readonly string[];
+  /**
+   * Member names of the object, when known. Then only these identifiers are rewritten to members;
+   * others (enumerators, globals, type names, free functions) are left as they are.
+   */
+  members?: ReadonlySet<string>;
 }
 
 /**
@@ -186,6 +191,7 @@ export function rewriteExpression(expr: string, obj: string, opts: RewriteOption
       out += t.text; continue;
     }
     if (next && next.kind === 'op' && next.text === '::') { out += t.text; continue; }
+    if (opts.members && !opts.members.has(t.text)) { out += t.text; continue; }
     // A type name used in a template argument position, e.g. Foo<int>: handled by skip for casts;
     // anything else is treated as a member of the object.
     out += `${objRef}.${t.text}`;

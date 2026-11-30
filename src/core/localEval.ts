@@ -3,64 +3,97 @@
 //
 // Supported: integer/float literals, member paths rooted at a debugger expression
 // ("(img).width", "(*(p)).step.buf"), unary - + ! ~, binary * / % + - << >> < <= > >= == != & ^ | && ||,
-// ?:, casts to builtin arithmetic / pointer types, sizeof(builtin), comparisons of enum members
-// with qualified enumerators ("(img).type == PixType::U8").
-// Anything else throws Unsupported and the caller falls back to the debugger.
+// ?:, casts to fixed-width builtin types / pointers, sizeof(fixed-width builtin), comparisons of
+// enum members with qualified enumerators ("(img).type == PixType::U8").
+//
+// The rule is: never return a value that could differ from what the debugger would compute.
+// Anything ambiguous (unsigned wrap-around, platform-dependent widths, typedefs of unknown
+// kind, ...) throws Unsupported and the caller asks the debugger instead.
 
 import { ChildVar, DebugBackend, EvalResult } from './resolve';
 import { tokenize } from './natvisExpr';
 
 export class Unsupported extends Error {}
 
+type IntVal = {
+  k: 'int'; v: bigint;
+  /** Unsigned C type: arithmetic may wrap differently. */
+  u?: boolean;
+  /** Type unknown (typedef): could be a float displayed without decimals. */
+  maybeFloat?: boolean;
+};
 type Val =
-  | { k: 'int'; v: bigint }
+  | IntVal
   | { k: 'float'; v: number }
   | { k: 'ptr'; v: bigint }
-  | { k: 'enum'; name: string; v?: bigint };
+  | { k: 'enum'; name: string; v?: bigint }
+  | { k: 'enumConst'; name: string };
 
 /** A resolved member: debugger value plus how to look further into it. */
 interface Node { value: string; type?: string; variablesReference: number; memoryReference?: string }
 
-const INT_TYPES = new Set([
-  'char', 'signed char', 'unsigned char', 'short', 'unsigned short', 'short int', 'unsigned short int', 'int', 'unsigned', 'unsigned int',
-  'long long', 'unsigned long long', 'long long int', 'unsigned long long int', 'bool', 'int8_t', 'uint8_t', 'int16_t', 'uint16_t',
-  'int32_t', 'uint32_t', 'int64_t', 'uint64_t', '__int64', 'unsigned __int64', 'size_t', 'ptrdiff_t', 'intptr_t', 'uintptr_t',
-  'long', 'unsigned long', 'BYTE', 'WORD', 'DWORD', 'UINT', 'INT', 'uchar', 'ushort', 'uint',
-]);
+/** Fixed-width integer types: bits and signedness. `long`, `wchar_t` are platform dependent. */
+const INT_WIDTH: Record<string, [number, boolean]> = {
+  'bool': [1, true],
+  'char': [8, false], 'signed char': [8, false], 'int8_t': [8, false], '__int8': [8, false],
+  'unsigned char': [8, true], 'uint8_t': [8, true], 'BYTE': [8, true], 'uchar': [8, true],
+  'short': [16, false], 'short int': [16, false], 'signed short': [16, false], 'int16_t': [16, false], '__int16': [16, false],
+  'unsigned short': [16, true], 'short unsigned int': [16, true], 'unsigned short int': [16, true], 'uint16_t': [16, true], 'WORD': [16, true], 'ushort': [16, true],
+  'int': [32, false], 'signed': [32, false], 'signed int': [32, false], 'int32_t': [32, false], 'INT': [32, false], '__int32': [32, false],
+  'unsigned': [32, true], 'unsigned int': [32, true], 'uint32_t': [32, true], 'DWORD': [32, true], 'UINT': [32, true], 'uint': [32, true],
+  'long long': [64, false], 'long long int': [64, false], 'int64_t': [64, false], '__int64': [64, false], 'ptrdiff_t': [64, false], 'intptr_t': [64, false],
+  'unsigned long long': [64, true], 'long long unsigned int': [64, true], 'unsigned long long int': [64, true], 'uint64_t': [64, true],
+  'unsigned __int64': [64, true], 'size_t': [64, true], 'uintptr_t': [64, true],
+};
+/** Integer types whose width we do not assume, but whose values are certainly integers. */
+const OTHER_INT = new Set(['long', 'long int', 'unsigned long', 'long unsigned int', 'wchar_t', 'char16_t', 'char32_t']);
 const FLOAT_TYPES = new Set(['float', 'double', 'long double']);
 const SIZEOF: Record<string, number> = {
-  'char': 1, 'signed char': 1, 'unsigned char': 1, 'bool': 1, 'int8_t': 1, 'uint8_t': 1, 'uchar': 1,
-  'short': 2, 'unsigned short': 2, 'int16_t': 2, 'uint16_t': 2, 'ushort': 2, 'wchar_t': 2,
-  'int': 4, 'unsigned': 4, 'unsigned int': 4, 'int32_t': 4, 'uint32_t': 4, 'float': 4, 'uint': 4,
+  'char': 1, 'signed char': 1, 'unsigned char': 1, 'bool': 1, 'int8_t': 1, 'uint8_t': 1,
+  'short': 2, 'unsigned short': 2, 'int16_t': 2, 'uint16_t': 2,
+  'int': 4, 'unsigned': 4, 'unsigned int': 4, 'int32_t': 4, 'uint32_t': 4, 'float': 4,
   'long long': 8, 'unsigned long long': 8, 'int64_t': 8, 'uint64_t': 8, 'double': 8, '__int64': 8,
 };
 
-function isPointerType(t: string | undefined): boolean {
-  return !!t && (/\*\s*(const\s*)?$/.test(t) || /\(\*\)/.test(t));
+function normType(t: string | undefined): string {
+  return (t ?? '').replace(/\b(const|volatile)\b/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function isPointerType(t: string): boolean {
+  return /\*$/.test(t) || /\(\*\)/.test(t);
 }
 
 /** Converts a debugger value string to a Val, strictly (anything ambiguous is Unsupported). */
 export function toVal(n: Node): Val {
   const v = n.value.trim();
-  const t = (n.type ?? '').replace(/\b(const|volatile)\b/g, '').trim();
+  const t = normType(n.type);
   if (isPointerType(t)) {
     if (n.memoryReference && /^0x[0-9a-f]+$/i.test(n.memoryReference)) return { k: 'ptr', v: BigInt(n.memoryReference) };
     const h = v.match(/^0x[0-9a-f]+/i);
-    if (h && !/^0x[0-9a-f]+\s*$/i.test(v) && !/^0x[0-9a-f]+\s+["{<]/i.test(v)) throw new Unsupported(v);
-    if (h) return { k: 'ptr', v: BigInt(h[0]) };
+    if (h && (/^0x[0-9a-f]+\s*$/i.test(v) || /^0x[0-9a-f]+\s+["{<]/i.test(v))) return { k: 'ptr', v: BigInt(h[0]) };
     if (/^(nullptr|NULL)$/.test(v)) return { k: 'ptr', v: 0n };
     throw new Unsupported(v);
   }
-  if (v === 'true') return { k: 'int', v: 1n };
-  if (v === 'false') return { k: 'int', v: 0n };
-  if (/^-?0x[0-9a-f]+$/i.test(v)) return { k: 'int', v: v.startsWith('-') ? -BigInt(v.slice(1)) : BigInt(v) };
-  // Integers, optionally followed by a char display ("65 'A'").
-  const i = v.match(/^(-?\d+)(\s+'.*')?$/);
-  if (i && !FLOAT_TYPES.has(t)) return { k: 'int', v: BigInt(i[1]) };
-  if (/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v)) return { k: 'float', v: Number(v) };
-  // Enums: "U8", "U8 (0)", "PixType::U8".
+  if (t === 'bool' || v === 'true' || v === 'false') {
+    if (v === 'true') return { k: 'int', v: 1n };
+    if (v === 'false') return { k: 'int', v: 0n };
+  }
+  const known = INT_WIDTH[t];
+  const isInt = !!known || OTHER_INT.has(t);
+  const i = v.match(/^(-?\d+)(\s+'.*')?$/) ?? v.match(/^(-?0x[0-9a-f]+)$/i);
+  if (i && isInt) {
+    const raw = i[1].startsWith('-0x') ? -BigInt(i[1].slice(1)) : BigInt(i[1]);
+    return { k: 'int', v: raw, u: known ? known[1] : /unsigned/.test(t) };
+  }
+  if (FLOAT_TYPES.has(t)) {
+    if (/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v)) return { k: 'float', v: Number(v) };
+    throw new Unsupported(v);
+  }
+  // Unknown (typedef / enum) type.
   const e = v.match(/^(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)(?:\s*\((-?\d+)\))?$/);
-  if (e && !INT_TYPES.has(t) && !FLOAT_TYPES.has(t)) return { k: 'enum', name: e[1], v: e[2] !== undefined ? BigInt(e[2]) : undefined };
+  if (e && !isInt) return { k: 'enum', name: e[1], v: e[2] !== undefined ? BigInt(e[2]) : undefined };
+  if (/^-?\d+$/.test(v)) return { k: 'int', v: BigInt(v), maybeFloat: true };
+  if (/^-?(\d+\.\d*|\.\d+)(e[-+]?\d+)?$/i.test(v)) return { k: 'float', v: Number(v) };
   throw new Unsupported(v);
 }
 
@@ -70,6 +103,7 @@ export function valToString(v: Val): string {
     case 'float': return String(v.v);
     case 'ptr': return '0x' + v.v.toString(16);
     case 'enum': return v.v !== undefined ? v.v.toString() : v.name;
+    case 'enumConst': throw new Unsupported('enumerator');
   }
 }
 
@@ -78,87 +112,114 @@ function truthy(v: Val): boolean {
     case 'int': case 'ptr': return v.v !== 0n;
     case 'float': return v.v !== 0;
     case 'enum': if (v.v !== undefined) return v.v !== 0n; throw new Unsupported('enum truthiness');
+    case 'enumConst': throw new Unsupported('enumerator');
   }
 }
 
-function num(v: Val): { int?: bigint; float?: number } {
-  if (v.k === 'int') return { int: v.v };
-  if (v.k === 'float') return { float: v.v };
-  if (v.k === 'enum' && v.v !== undefined) return { int: v.v };
+function asNum(v: Val): IntVal | { k: 'float'; v: number } {
+  if (v.k === 'int' || v.k === 'float') return v;
+  if (v.k === 'enum' && v.v !== undefined) return { k: 'int', v: v.v };
   throw new Unsupported(`not a number: ${v.k}`);
 }
 
 const bool = (b: boolean): Val => ({ k: 'int', v: b ? 1n : 0n });
 
-function binary(op: string, a: Val, b: Val): Val {
-  if (op === '==' || op === '!=') {
-    let eq: boolean;
-    if (a.k === 'enum' || b.k === 'enum') {
-      if (a.k === 'enum' && b.k === 'enum') eq = a.name === b.name;
-      else {
-        const e = (a.k === 'enum' ? a : b) as Extract<Val, { k: 'enum' }>;
-        const o = a.k === 'enum' ? b : a;
-        if (e.v === undefined || o.k !== 'int') throw new Unsupported('enum vs number');
-        eq = e.v === o.v;
-      }
-    } else if (a.k === 'ptr' || b.k === 'ptr') {
-      eq = (a.k === 'ptr' || a.k === 'int' ? a.v : NaN) === (b.k === 'ptr' || b.k === 'int' ? b.v : NaN);
-    } else {
-      const x = num(a), y = num(b);
-      eq = x.int !== undefined && y.int !== undefined ? x.int === y.int : Number(x.int ?? x.float) === Number(y.int ?? y.float);
-    }
-    return bool(op === '==' ? eq : !eq);
+function equality(a: Val, b: Val): boolean {
+  if (a.k === 'enumConst' || b.k === 'enumConst') {
+    const c = (a.k === 'enumConst' ? a : b) as Extract<Val, { k: 'enumConst' }>;
+    const o = a.k === 'enumConst' ? b : a;
+    if (o.k === 'enumConst') return o.name === c.name;
+    // Compared by enumerator name: the debugger displays the member's enumerator name.
+    // (Aliased enumerators with different names but equal values would compare unequal.)
+    if (o.k === 'enum') return o.name === c.name;
+    throw new Unsupported('enumerator vs non-enum');
   }
+  if (a.k === 'enum' && b.k === 'enum') return a.name === b.name;
+  if (a.k === 'ptr' || b.k === 'ptr') {
+    const x = a.k === 'ptr' || a.k === 'int' ? a.v : undefined;
+    const y = b.k === 'ptr' || b.k === 'int' ? b.v : undefined;
+    if (x === undefined || y === undefined) throw new Unsupported('pointer comparison');
+    return x === y;
+  }
+  const x = asNum(a), y = asNum(b);
+  if (x.k === 'int' && y.k === 'int') {
+    if ((x.u || y.u) && (x.v < 0n || y.v < 0n)) throw new Unsupported('signed/unsigned comparison');
+    return x.v === y.v;
+  }
+  return Number(x.v) === Number(y.v);
+}
+
+function binary(op: string, a: Val, b: Val): Val {
+  if (op === '==' || op === '!=') return bool(equality(a, b) === (op === '=='));
   if (a.k === 'ptr' || b.k === 'ptr') throw new Unsupported('pointer arithmetic');
-  const x = num(a), y = num(b);
-  if (x.int !== undefined && y.int !== undefined) {
-    const p = x.int, q = y.int;
+  const x = asNum(a), y = asNum(b);
+  if (x.k === 'int' && y.k === 'int') {
+    const p = x.v, q = y.v;
+    const unsigned = !!(x.u || y.u);
+    // Signed/unsigned mixing with negative operands follows C conversion rules we do not model.
+    if (unsigned && (p < 0n || q < 0n)) throw new Unsupported('unsigned with negative operand');
+    if ((op === '/' || op === '%') && (x.maybeFloat || y.maybeFloat)) throw new Unsupported('maybe-float division');
+    let r: bigint;
     switch (op) {
-      case '+': return { k: 'int', v: p + q };
-      case '-': return { k: 'int', v: p - q };
-      case '*': return { k: 'int', v: p * q };
-      case '/': if (q === 0n) throw new Unsupported('division by zero'); return { k: 'int', v: p / q };
-      case '%': if (q === 0n) throw new Unsupported('division by zero'); return { k: 'int', v: p % q };
-      case '<<': return { k: 'int', v: p << q };
-      case '>>': return { k: 'int', v: p >> q };
-      case '&': return { k: 'int', v: p & q };
-      case '|': return { k: 'int', v: p | q };
-      case '^': return { k: 'int', v: p ^ q };
+      case '+': r = p + q; break;
+      case '-': r = p - q; break;
+      case '*': r = p * q; break;
+      case '/': if (q === 0n) throw new Unsupported('division by zero'); r = p / q; break;
+      case '%': if (q === 0n) throw new Unsupported('division by zero'); r = p % q; break;
+      case '<<': if (q < 0n || q > 62n) throw new Unsupported('shift'); r = p << q; break;
+      case '>>': if (q < 0n || q > 62n) throw new Unsupported('shift'); r = p >> q; break;
+      case '&': r = p & q; break;
+      case '|': r = p | q; break;
+      case '^': r = p ^ q; break;
       case '<': return bool(p < q);
       case '<=': return bool(p <= q);
       case '>': return bool(p > q);
       case '>=': return bool(p >= q);
+      default: throw new Unsupported(`operator ${op}`);
     }
-  } else {
-    const p = Number(x.int ?? x.float), q = Number(y.int ?? y.float);
-    switch (op) {
-      case '+': return { k: 'float', v: p + q };
-      case '-': return { k: 'float', v: p - q };
-      case '*': return { k: 'float', v: p * q };
-      case '/': return { k: 'float', v: p / q };
-      case '<': return bool(p < q);
-      case '<=': return bool(p <= q);
-      case '>': return bool(p > q);
-      case '>=': return bool(p >= q);
+    if (unsigned && r < 0n) throw new Unsupported('unsigned wrap-around');
+    // Results beyond 32 bits could overflow an int expression in C; let the debugger decide.
+    if (!unsigned && (r > 2147483647n || r < -2147483648n) && !(p > 2147483647n || q > 2147483647n || p < -2147483648n || q < -2147483648n)) {
+      throw new Unsupported('possible int overflow');
     }
+    return { k: 'int', v: r, u: unsigned, maybeFloat: x.maybeFloat || y.maybeFloat };
+  }
+  const p = Number(x.v), q = Number(y.v);
+  switch (op) {
+    case '+': return { k: 'float', v: p + q };
+    case '-': return { k: 'float', v: p - q };
+    case '*': return { k: 'float', v: p * q };
+    case '/': return { k: 'float', v: p / q };
+    case '<': return bool(p < q);
+    case '<=': return bool(p <= q);
+    case '>': return bool(p > q);
+    case '>=': return bool(p >= q);
   }
   throw new Unsupported(`operator ${op}`);
 }
 
 function cast(typeText: string, v: Val): Val {
-  const t = typeText.replace(/\b(const|volatile)\b/g, '').replace(/\s+/g, ' ').trim();
+  const t = normType(typeText);
   if (/\*$/.test(t)) {
-    if (v.k === 'ptr' || v.k === 'int') return { k: 'ptr', v: v.v };
+    if (v.k === 'ptr' || (v.k === 'int' && !v.maybeFloat)) return { k: 'ptr', v: v.v };
     throw new Unsupported('pointer cast');
   }
-  if (INT_TYPES.has(t)) {
-    if (v.k === 'int' || v.k === 'ptr') return { k: 'int', v: v.v };
-    if (v.k === 'float') return { k: 'int', v: BigInt(Math.trunc(v.v)) };
-    if (v.k === 'enum' && v.v !== undefined) return { k: 'int', v: v.v };
+  const w = INT_WIDTH[t];
+  if (w) {
+    const [bits, unsigned] = w;
+    let n: bigint;
+    if (v.k === 'ptr') n = v.v;
+    else if (v.k === 'int' && !v.maybeFloat) n = v.v;
+    else if (v.k === 'enum' && v.v !== undefined) n = v.v;
+    else if (v.k === 'float' && Number.isFinite(v.v)) n = BigInt(Math.trunc(v.v));
+    else throw new Unsupported(`cast to ${t}`);
+    if (bits === 1) return { k: 'int', v: n !== 0n ? 1n : 0n };
+    return { k: 'int', v: unsigned ? BigInt.asUintN(bits, n) : BigInt.asIntN(bits, n), u: unsigned };
   }
   if (FLOAT_TYPES.has(t)) {
-    const n = num(v);
-    return { k: 'float', v: Number(n.int ?? n.float) };
+    const n = asNum(v);
+    if (n.k === 'float') return n;
+    return { k: 'float', v: Number(n.v) };
   }
   throw new Unsupported(`cast to ${t}`);
 }
@@ -175,11 +236,19 @@ type Ast =
   | { t: 'val'; v: Val }
   | { t: 'root'; text: string }
   | { t: 'member'; base: Ast; name: string }
-  | { t: 'enumConst'; name: string }
   | { t: 'unary'; op: string; x: Ast }
   | { t: 'binary'; op: string; a: Ast; b: Ast }
   | { t: 'cond'; c: Ast; a: Ast; b: Ast }
   | { t: 'cast'; type: string; x: Ast };
+
+function parseIntLiteral(s0: string): bigint {
+  const s = s0.replace(/'/g, '').replace(/[uUlL]+$/, '');
+  if (/^0[xX][0-9a-fA-F]+$/.test(s)) return BigInt(s);
+  if (/^0[bB][01]+$/.test(s)) return BigInt(s);
+  if (/^0[0-7]+$/.test(s)) return BigInt('0o' + s.slice(1));
+  if (/^\d+$/.test(s)) return BigInt(s);
+  throw new Unsupported(`literal ${s0}`);
+}
 
 export function parseLocal(expr: string): Ast {
   const toks = tokenize(expr).filter(t => t.kind !== 'ws');
@@ -196,7 +265,6 @@ export function parseLocal(expr: string): Ast {
     throw new Unsupported('unbalanced');
   }
   function text(from: number, to: number): string {
-    // Re-join tokens with single spaces only where needed.
     let s = '';
     for (let k = from; k < to; k++) {
       const a = toks[k].text;
@@ -211,12 +279,12 @@ export function parseLocal(expr: string): Ast {
     const end = matching(i);
     const inner = toks.slice(i + 1, end);
     if (!inner.length) return undefined;
-    const words = inner.filter(t => t.kind === 'id').map(t => t.text);
     const allTypeish = inner.every(t => t.kind === 'id' || (t.kind === 'op' && (t.text === '*' || t.text === '::')));
-    if (!allTypeish || !words.length) return undefined;
+    if (!allTypeish) return undefined;
     const ty = text(i + 1, end);
-    const base = ty.replace(/\*+$/, '').replace(/\b(const|volatile)\b/g, '').replace(/\s+/g, ' ').trim();
-    if (INT_TYPES.has(base) || FLOAT_TYPES.has(base) || base === 'void' || ty.endsWith('*')) return { type: ty, end: end + 1 };
+    const base = normType(ty.replace(/\*+$/, ''));
+    if (base in INT_WIDTH || FLOAT_TYPES.has(base) || base === 'void' || ty.endsWith('*')) return { type: ty, end: end + 1 };
+    if (OTHER_INT.has(base)) throw new Unsupported(`cast to ${base}`);
     return undefined;
   }
 
@@ -225,10 +293,9 @@ export function parseLocal(expr: string): Ast {
     if (!t) throw new Unsupported('eof');
     if (t.kind === 'num') {
       i++;
-      const s = t.text.replace(/'/g, '');
-      if (/^0x/i.test(s)) return { t: 'val', v: { k: 'int', v: BigInt(s.replace(/[uUlL]+$/, '')) } };
-      if (/[.eE]/.test(s) && !/^0x/i.test(s) || /[fF]$/.test(s)) return { t: 'val', v: { k: 'float', v: Number(s.replace(/[fFlL]+$/, '')) } };
-      return { t: 'val', v: { k: 'int', v: BigInt(s.replace(/[uUlL]+$/, '')) } };
+      const s = t.text;
+      if (/^0[xXbB]/.test(s) || !/[.eEfF]/.test(s.replace(/[uUlL]+$/, ''))) return { t: 'val', v: { k: 'int', v: parseIntLiteral(s), u: /[uU]/.test(s) } };
+      return { t: 'val', v: { k: 'float', v: Number(s.replace(/[fFlL]+$/, '')) } };
     }
     if (t.kind === 'id') {
       if (t.text === 'true' || t.text === 'false') { i++; return { t: 'val', v: bool(t.text === 'true') }; }
@@ -236,20 +303,20 @@ export function parseLocal(expr: string): Ast {
         i++;
         if (!isOp(peek(), '(')) throw new Unsupported('sizeof expr');
         const end = matching(i);
-        const ty = text(i + 1, end).replace(/\s+/g, ' ');
+        const ty = normType(text(i + 1, end));
         i = end + 1;
         if (!(ty in SIZEOF)) throw new Unsupported(`sizeof(${ty})`);
-        return { t: 'val', v: { k: 'int', v: BigInt(SIZEOF[ty]) } };
+        return { t: 'val', v: { k: 'int', v: BigInt(SIZEOF[ty]), u: true } };
       }
-      // Qualified name: enumerator (Ns::Enum::Value) -- cannot be a root since roots are parenthesized.
+      // Qualified name: only usable as an enumerator in == / != (checked at evaluation).
       if (isOp(peek(1), '::')) {
         let last = t.text;
         i++;
         while (isOp(peek(), '::') && peek(1)?.kind === 'id') { last = peek(1)!.text; i += 2; }
-        if (isOp(peek(), '(') || isOp(peek(), '<')) throw new Unsupported('qualified call');
-        return { t: 'enumConst', name: last };
+        if (isOp(peek(), '(') || isOp(peek(), '<') || isOp(peek(), '.') || isOp(peek(), '->') || isOp(peek(), '[')) throw new Unsupported('qualified expression');
+        return { t: 'val', v: { k: 'enumConst', name: last } };
       }
-      if (isOp(peek(1), '(') || isOp(peek(1), '[')) throw new Unsupported('call/index');
+      if (isOp(peek(1), '(') || isOp(peek(1), '[') || isOp(peek(1), '<')) throw new Unsupported('call/index/template');
       i++;
       return { t: 'root', text: t.text };
     }
@@ -259,14 +326,15 @@ export function parseLocal(expr: string): Ast {
       // An opaque root such as "(*(p))" or "(arr[3])" followed by member access.
       if (isOp(after, '.')) {
         const inner = text(i + 1, end);
+        const save = i;
         try {
-          const save = i;
           i = i + 1;
           const ast = expression(0);
-          if (i !== end) { i = save; throw new Unsupported('not a simple group'); }
+          if (i !== end) throw new Unsupported('not a simple group');
           i = end + 1;
           return ast;
         } catch {
+          i = save;
           i = end + 1;
           return { t: 'root', text: inner };
         }
@@ -347,14 +415,20 @@ export class LocalEvalBackend implements DebugBackend {
   async evaluate(expr: string): Promise<EvalResult> {
     let ast: Ast | undefined;
     try { ast = parseLocal(expr); } catch { ast = undefined; }
-    // A bare root is just a debugger evaluation.
     if (ast && ast.t !== 'root') {
       try {
+        if (ast.t === 'member') {
+          // A member path: the debugger's own variable (keeps type, children, memoryReference).
+          const n = await this.node(ast);
+          this.stats.local++;
+          return { value: n.value, type: n.type, variablesReference: n.variablesReference, memoryReference: n.memoryReference };
+        }
         const v = await this.evalAst(ast);
+        const value = valToString(v);
         this.stats.local++;
-        return { value: valToString(v), type: v.k === 'ptr' ? 'void *' : undefined, variablesReference: 0, memoryReference: v.k === 'ptr' ? '0x' + v.v.toString(16) : undefined };
-      } catch (e) {
-        if (!(e instanceof Unsupported)) throw e;
+        return { value, type: v.k === 'ptr' ? 'void *' : undefined, variablesReference: 0, memoryReference: v.k === 'ptr' ? '0x' + v.v.toString(16) : undefined };
+      } catch {
+        // Unsupported or anything unexpected: ask the debugger.
       }
     }
     this.stats.remote++;
@@ -362,10 +436,7 @@ export class LocalEvalBackend implements DebugBackend {
   }
 
   private async node(ast: Ast): Promise<Node> {
-    if (ast.t === 'root') {
-      const r = await this.inner.evaluate(ast.text);
-      return r;
-    }
+    if (ast.t === 'root') return this.inner.evaluate(ast.text);
     if (ast.t === 'member') {
       const base = await this.node(ast.base);
       if (!base.variablesReference) throw new Unsupported('no children');
@@ -388,16 +459,17 @@ export class LocalEvalBackend implements DebugBackend {
   private async evalAst(ast: Ast): Promise<Val> {
     switch (ast.t) {
       case 'val': return ast.v;
-      case 'enumConst': return { k: 'enum', name: ast.name };
       case 'root': case 'member': return toVal(await this.node(ast));
       case 'cast': return cast(ast.type, await this.evalAst(ast.x));
       case 'unary': {
         const x = await this.evalAst(ast.x);
         if (ast.op === '!') return bool(!truthy(x));
-        const n = num(x);
-        if (ast.op === '-') return n.int !== undefined ? { k: 'int', v: -n.int } : { k: 'float', v: -n.float! };
-        if (ast.op === '+') return x;
-        if (ast.op === '~' && n.int !== undefined) return { k: 'int', v: ~n.int };
+        const n = asNum(x);
+        if (ast.op === '+') return n;
+        if (n.k === 'float') { if (ast.op === '-') return { k: 'float', v: -n.v }; throw new Unsupported(ast.op); }
+        if (n.u) throw new Unsupported(`unary ${ast.op} on unsigned`);
+        if (ast.op === '-') return { ...n, v: -n.v };
+        if (ast.op === '~') return { ...n, v: ~n.v };
         throw new Unsupported(ast.op);
       }
       case 'cond': return truthy(await this.evalAst(ast.c)) ? this.evalAst(ast.a) : this.evalAst(ast.b);

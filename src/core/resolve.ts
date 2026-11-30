@@ -239,8 +239,9 @@ const ITEM_FIELDS: Record<ImageItemName, keyof TypeDescriptor> = {
 
 async function evalDescriptor(backend: DebugBackend, d: TypeDescriptor, obj: string, targs: string[]): Promise<ImageInfo | undefined> {
   const subst = (s: string) => s.replace(/\$T(\d+)/g, (m, k) => targs[Number(k) - 1] ?? m);
-  const evalExpr = async (src: string) => (await backend.evaluate(rewriteExpression(src, obj, { templateArgs: targs }))).value;
-  const evalPtr = (src: string) => evalPointer(backend, rewriteExpression(src, obj, { templateArgs: targs }));
+  const ropts = { templateArgs: targs, members: await memberNames(backend, obj) };
+  const evalExpr = async (src: string) => (await backend.evaluate(rewriteExpression(src, obj, ropts))).value;
+  const evalPtr = (src: string) => evalPointer(backend, rewriteExpression(src, obj, ropts));
 
   if (d.condition !== undefined && !isTruthy(await evalExpr(String(d.condition)))) return undefined;
 
@@ -268,11 +269,34 @@ async function evalDescriptor(backend: DebugBackend, d: TypeDescriptor, obj: str
   return info;
 }
 
+/**
+ * Names of the object's data members (including base classes and members behind a debugger's
+ * natvis [Raw View]), or undefined when the debugger does not list them.
+ */
+export async function memberNames(backend: DebugBackend, obj: string): Promise<Set<string> | undefined> {
+  try {
+    const r = await backend.evaluate(obj);
+    if (!r.variablesReference) return undefined;
+    const names = new Set<string>();
+    const visit = async (ref: number, depth: number) => {
+      for (const k of await backend.children(ref)) {
+        const isBase = !!k.type && normalizeTypeName(k.type) === normalizeTypeName(k.name);
+        if ((k.name === '[Raw View]' || isBase) && k.variablesReference && depth < 4) await visit(k.variablesReference, depth + 1);
+        else if (/^[A-Za-z_]\w*$/.test(k.name)) names.add(k.name);
+      }
+    };
+    await visit(r.variablesReference, 0);
+    return names.size ? names : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // natvis interpreted by the extension
 
 async function evalNatvis(backend: DebugBackend, defs: NatvisTypeDef[], obj: string, targs: string[]): Promise<ImageInfo | undefined> {
-  const opts = { templateArgs: targs };
+  const opts = { templateArgs: targs, members: await memberNames(backend, obj) };
   const evalValue = async (src: string) => (await backend.evaluate(rewriteExpression(src, obj, opts))).value;
   const cond = async (c: string | undefined) => {
     if (c === undefined) return true;
@@ -336,7 +360,7 @@ export function splitTopLevel(s: string): string[] {
 export async function evalPointer(backend: DebugBackend, expr: string): Promise<string> {
   try {
     const c = await backend.evaluate(`(unsigned long long)(${expr})`);
-    if (/^\s*(0x[0-9a-f]+|\d+)/i.test(c.value)) return c.value.trim();
+    if (/^\s*(0x[0-9a-f]+|\d+)\b/i.test(c.value)) return c.value.trim();
   } catch { /* fall through */ }
   const r = await backend.evaluate(expr);
   if (r.memoryReference && /[*\[]/.test(r.type ?? '') && parseAddress(r.memoryReference) !== undefined) return r.memoryReference;

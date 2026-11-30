@@ -62,6 +62,8 @@ export async function run(): Promise<void> {
   controller.addWatch('@diff(ramp, result)');
   controller.addWatch('@thresh(@fliph(gray), 100)');
   controller.addWatch('@scale(depth, 0.001)');
+  controller.addWatch('holder.mat');
+  controller.addWatch('holder.img');
 
   const program = path.join(folder.uri.fsPath, 'build', 'demo.exe');
   const config: vscode.DebugConfiguration = debuggerType === 'lldb'
@@ -179,6 +181,8 @@ export async function run(): Promise<void> {
   await expectPx('@thresh(@fliph(gray), 100)', 0, 7, [0]);   // gray(63,7) = 3
   await expectPx('@thresh(@fliph(gray), 100)', 30, 7, [255]); // gray(33,7) = 139
   await expectPx('@scale(depth, 0.001)', 3, 2, [3.002]);
+  await expectPx('holder.mat', 7, 9, [7, -9]);
+  await expectPx('holder.img', 10, 3, [40, 15, 215]);
 
   {
     const tBig = Date.now();

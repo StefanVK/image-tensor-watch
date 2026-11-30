@@ -347,7 +347,8 @@ export class ImageView {
   /** Mirrors the hovered pixel of a linked view. */
   setLinkedHover(px: { x: number; y: number } | undefined): void {
     if (this.mouse) return;
-    this.hover = px;
+    const img = this.image;
+    this.hover = px && img && px.x < img.info.width && px.y < img.info.height ? px : undefined;
     this.requestDraw();
     this.updateStatus();
   }
