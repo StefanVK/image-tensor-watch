@@ -29,6 +29,7 @@ export interface ChildVar {
   type?: string;
   evaluateName?: string;
   variablesReference: number;
+  memoryReference?: string;
 }
 
 export interface DebugBackend {
@@ -239,6 +240,7 @@ const ITEM_FIELDS: Record<ImageItemName, keyof TypeDescriptor> = {
 async function evalDescriptor(backend: DebugBackend, d: TypeDescriptor, obj: string, targs: string[]): Promise<ImageInfo | undefined> {
   const subst = (s: string) => s.replace(/\$T(\d+)/g, (m, k) => targs[Number(k) - 1] ?? m);
   const evalExpr = async (src: string) => (await backend.evaluate(rewriteExpression(src, obj, { templateArgs: targs }))).value;
+  const evalPtr = (src: string) => evalPointer(backend, rewriteExpression(src, obj, { templateArgs: targs }));
 
   if (d.condition !== undefined && !isTruthy(await evalExpr(String(d.condition)))) return undefined;
 
@@ -252,10 +254,10 @@ async function evalDescriptor(backend: DebugBackend, d: TypeDescriptor, obj: str
     if (name === '[channels]' && /^[A-Za-z0-9]+$/.test(src) && parseChannels(src)) return src;
     if (/^-?(0x[0-9a-f]+|\d+(\.\d*)?)$/i.test(src)) return src;
     if ((name === '[data]' || name === '[stride]' || name === '[range]') && /[;|]/.test(src)) {
-      const parts = await Promise.all(src.split(/[;|]/).map(p => evalExpr(p.trim())));
+      const parts = await Promise.all(src.split(/[;|]/).map(p => (name === '[data]' ? evalPtr : evalExpr)(p.trim())));
       return parts.join(';');
     }
-    return evalExpr(src);
+    return name === '[data]' ? evalPtr(src) : evalExpr(src);
   };
   const info = await buildInfo(get, d.typeMap);
   if (info && d.stride !== undefined && d.strideUnit && d.strideUnit !== 'bytes') {
@@ -287,7 +289,7 @@ async function evalNatvis(backend: DebugBackend, defs: NatvisTypeDef[], obj: str
   const get: Getter = async name => {
     const it = chosen.get(name);
     if (!it) return undefined;
-    if (it.kind === 'item') return evalValue(it.expr ?? '');
+    if (it.kind === 'item') return name === '[data]' ? evalPointer(backend, rewriteExpression(it.expr ?? '', obj, opts)) : evalValue(it.expr ?? '');
     for (const ds of it.displayStrings ?? []) {
       if (await cond(ds.condition)) return expandDisplayString(ds.text, obj, async e => (await backend.evaluate(e)).value, opts);
     }
@@ -326,10 +328,25 @@ export function splitTopLevel(s: string): string[] {
   return out;
 }
 
-async function evalAddress(backend: DebugBackend, expr: string): Promise<bigint> {
+/**
+ * Evaluates a pointer expression to an address string. Debuggers differ in how they display
+ * pointers (CodeLLDB shows the pointee, char* shows a string), so cast to an integer first and
+ * fall back to the DAP memoryReference / displayed value.
+ */
+export async function evalPointer(backend: DebugBackend, expr: string): Promise<string> {
+  try {
+    const c = await backend.evaluate(`(unsigned long long)(${expr})`);
+    if (/^\s*(0x[0-9a-f]+|\d+)/i.test(c.value)) return c.value.trim();
+  } catch { /* fall through */ }
   const r = await backend.evaluate(expr);
-  const a = parseAddress(r.value);
-  if (a === undefined) throw new ResolveError(`cannot get an address from '${r.value}'`);
+  if (r.memoryReference && /[*\[]/.test(r.type ?? '') && parseAddress(r.memoryReference) !== undefined) return r.memoryReference;
+  return r.value;
+}
+
+async function evalAddress(backend: DebugBackend, expr: string): Promise<bigint> {
+  const v = await evalPointer(backend, expr);
+  const a = parseAddress(v);
+  if (a === undefined) throw new ResolveError(`cannot get an address from '${v}'`);
   return a;
 }
 

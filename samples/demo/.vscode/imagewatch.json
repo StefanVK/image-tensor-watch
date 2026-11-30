@@ -1,0 +1,15 @@
+{
+  // Image types for any debugger, no natvis needed. Expressions use natvis semantics:
+  // bare names are members of the object, `this` is a pointer to it, $T1.. template args.
+  "types": [
+    {
+      "name": "Plane",
+      "type": "UINT16",
+      "channels": 1,
+      "width": "cols",
+      "height": "rows",
+      "stride": "pitch",
+      "data": "buf"
+    }
+  ]
+}

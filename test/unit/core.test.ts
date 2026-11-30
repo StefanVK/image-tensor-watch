@@ -197,7 +197,7 @@ test('resolve user descriptor with literals', async () => {
   assert.equal(r.info.elementType, 'FLOAT64');
   assert.equal(r.info.channels.format, 'RGB');
   assert.deepEqual(r.info.stride, [2 * 3 * 8]);
-  assert.deepEqual(be.log, ['v', '(v).n', '(v).n', '(v).p']);
+  assert.deepEqual(be.log, ['v', '(v).n', '(v).n', '(unsigned long long)((v).p)', '(v).p']);
 });
 
 test('not an image', async () => {

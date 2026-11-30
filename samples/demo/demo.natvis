@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Image Watch natvis scheme: the [type], [channels], [width], [height], [data], [stride] items
+     (optionally [planes], [range]) of a type's Expand make it viewable in Image Watch. -->
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+
+  <UIVisualizer ServiceId="{A452AFEA-3DF6-46BB-9177-C0B08F318025}" Id="1" MenuName="Add to Image Watch"/>
+
+  <Type Name="Image">
+    <UIVisualizer ServiceId="{A452AFEA-3DF6-46BB-9177-C0B08F318025}" Id="1" />
+  </Type>
+  <Type Name="Image">
+    <DisplayString>{{{width} x {height} x {channels}}}</DisplayString>
+    <Expand>
+      <Synthetic Name="[type]" Condition="type == PixType::U8"><DisplayString>UINT8</DisplayString></Synthetic>
+      <Synthetic Name="[type]" Condition="type == PixType::U16"><DisplayString>UINT16</DisplayString></Synthetic>
+      <Synthetic Name="[type]" Condition="type == PixType::F32"><DisplayString>FLOAT32</DisplayString></Synthetic>
+      <Synthetic Name="[type]" Condition="type == PixType::F64"><DisplayString>FLOAT64</DisplayString></Synthetic>
+      <Synthetic Name="[type]" Condition="type == PixType::I16"><DisplayString>INT16</DisplayString></Synthetic>
+      <Item Name="[channels]">channels</Item>
+      <Item Name="[width]">width</Item>
+      <Item Name="[height]">height</Item>
+      <Item Name="[data]">data</Item>
+      <Item Name="[stride]">stride</Item>
+    </Expand>
+  </Type>
+
+  <Type Name="Tensor&lt;float,*&gt;">
+    <UIVisualizer ServiceId="{A452AFEA-3DF6-46BB-9177-C0B08F318025}" Id="1" />
+    <Expand>
+      <Synthetic Name="[type]"><DisplayString>FLOAT32</DisplayString></Synthetic>
+      <Item Name="[channels]">$T1</Item>
+      <Item Name="[width]">w</Item>
+      <Item Name="[height]">h</Item>
+      <Item Name="[data]">(void*)pixels</Item>
+      <Item Name="[stride]">w * $T1 * sizeof(float)</Item>
+    </Expand>
+  </Type>
+
+  <Type Name="Nv12Frame">
+    <UIVisualizer ServiceId="{A452AFEA-3DF6-46BB-9177-C0B08F318025}" Id="1" />
+    <Expand>
+      <Synthetic Name="[type]"><DisplayString>UINT8</DisplayString></Synthetic>
+      <Synthetic Name="[channels]"><DisplayString>NV12</DisplayString></Synthetic>
+      <Item Name="[width]">w</Item>
+      <Item Name="[height]">h</Item>
+      <Item Name="[data]">(void*)luma</Item>
+      <Item Name="[stride]">w</Item>
+    </Expand>
+  </Type>
+</AutoVisualizer>

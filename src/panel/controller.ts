@@ -5,6 +5,7 @@ import { displayFormatFor } from '../core/pixelTypes';
 import { isKnownImageType, ResolveContext, ResolvedImage, resolveImage, ResolveError } from '../core/resolve';
 import { readSettings, Settings, TypeRegistry } from '../debug/config';
 import { DapBackend, readMemory } from '../debug/dap';
+import { LocalEvalBackend } from '../core/localEval';
 import { FromWebview, HostState, ItemInfo, ItemState, Section, ToWebview } from '../protocol';
 
 interface Item {
@@ -35,6 +36,8 @@ export class ImageWatchController implements vscode.Disposable {
   private refreshChain: Promise<void> = Promise.resolve();
   private readonly disposables: vscode.Disposable[] = [];
   private pendingShow: { id: string; newView?: boolean } | undefined;
+  /** Counters for tests. */
+  readonly stats = { ready: 0, imagesSent: 0, refreshes: 0, lastRefreshMs: 0, lastLocalsMs: 0 };
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -75,7 +78,6 @@ export class ImageWatchController implements vscode.Disposable {
       vscode.debug.onDidChangeActiveDebugSession(() => this.scheduleRefresh(30)),
       vscode.debug.onDidStartDebugSession(s => {
         this.registry.setLaunchConfiguration(s.configuration, s.workspaceFolder);
-        this.running = true;
         this.scheduleRefresh(30);
       }),
       vscode.debug.onDidTerminateDebugSession(() => this.scheduleRefresh(30)),
@@ -114,6 +116,7 @@ export class ImageWatchController implements vscode.Disposable {
   private async onMessage(webview: vscode.Webview, m: FromWebview): Promise<void> {
     switch (m.type) {
       case 'ready':
+        this.stats.ready++;
         this.postState(webview);
         if (this.pendingShow) { this.post(webview, { type: 'show', ...this.pendingShow }); this.pendingShow = undefined; }
         break;
@@ -218,6 +221,8 @@ export class ImageWatchController implements vscode.Disposable {
     if (item instanceof vscode.DebugStackFrame && item.session.id === session.id) return item.frameId;
     let threadId: number | undefined;
     if (item instanceof vscode.DebugThread && item.session.id === session.id) threadId = item.threadId;
+    // A focused frame means the debuggee is stopped; otherwise only probe when we have not seen it run.
+    if (this.running) return undefined;
     try {
       if (threadId === undefined) {
         const threads = await session.customRequest('threads');
@@ -244,25 +249,29 @@ export class ImageWatchController implements vscode.Disposable {
       this.postState();
       return;
     }
-    const frameId = this.running ? undefined : await this.activeFrame(session);
+    const frameId = await this.activeFrame(session);
     if (frameId === undefined) {
       this.postState();
       return;
     }
     this.running = false;
     const gen = ++this.generation;
+    this.stats.refreshes++;
+    const tRefresh = Date.now();
     this.pixelCache.clear();
-    const backend = new DapBackend(session, frameId);
+    const dap = new DapBackend(session, frameId);
+    const backend = new LocalEvalBackend(dap);
     const ctx: ResolveContext = { natvis: this.registry.natvis, userDescriptors: this.registry.descriptors, builtins: settings.builtinTypes };
 
     let locals: { expr: string; probed: boolean }[] = [];
     if (settings.localsEnabled) {
       try {
-        locals = await this.scanLocals(backend, ctx, settings);
+        locals = await this.scanLocals(dap, ctx, settings);
       } catch (e) {
         this.log.appendLine(`locals scan failed: ${e instanceof Error ? e.message : e}`);
       }
     }
+    this.stats.lastLocalsMs = Date.now() - tRefresh;
     if (gen !== this.generation) return;
     this.rebuildItems(locals);
 
@@ -282,6 +291,8 @@ export class ImageWatchController implements vscode.Disposable {
     if (gen !== this.generation) return;
     // Probed locals that turned out not to be images are dropped.
     this.items = this.items.filter(i => !(i.probed && i.state.status === 'unavailable'));
+    this.stats.lastRefreshMs = Date.now() - tRefresh;
+    this.log.appendLine(`refresh #${gen}: ${this.items.length} items in ${this.stats.lastRefreshMs} ms (locals scan ${this.stats.lastLocalsMs} ms, ${backend.stats.local} local / ${backend.stats.remote} debugger evaluations)`);
     this.postState();
   }
 
@@ -355,6 +366,7 @@ export class ImageWatchController implements vscode.Disposable {
       const { packed, partial } = await entry.promise;
       if (generation !== this.generation) return;
       const buf = packed.data.buffer as ArrayBuffer;
+      this.stats.imagesSent++;
       this.post(webview, { type: 'image', id, generation, info: item.state.info, buffer: buf, partial });
     } catch (e) {
       this.pixelCache.delete(id);

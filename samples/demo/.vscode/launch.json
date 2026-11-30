@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "demo (cppvsdbg)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/demo.exe",
+      "cwd": "${workspaceFolder}",
+      "visualizerFile": "${workspaceFolder}/demo.natvis",
+      "console": "internalConsole",
+      "preLaunchTask": "build demo"
+    },
+    {
+      "name": "demo (CodeLLDB)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/demo.exe",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "build demo"
+    }
+  ]
+}
