@@ -343,6 +343,7 @@ export class ImageView {
     this.host.onHover(this, undefined);
     if (on) this.scrollToTile(this.slice.index[this.slice.active] ?? 0);
     this.syncControls();
+    this.updateStatus();
     this.requestDraw();
     this.host.onOptionsChange(this);
   }
