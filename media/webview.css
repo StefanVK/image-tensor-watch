@@ -120,6 +120,8 @@ input[type=text]:focus, select:focus { outline: 1px solid var(--iw-accent); outl
 .dim-label { color: var(--iw-muted); }
 .dim-slider { width: 110px; margin: 0; accent-color: var(--iw-accent); }
 .dim-value { min-width: 5.5em; }
+.canvas-wrap.tiles .view-canvas { cursor: pointer; }
+.canvas-wrap.tiles.dragging .view-canvas { cursor: grabbing; }
 .dim-cl { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none; }
 .canvas-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .canvas-wrap.dragging { cursor: grabbing; }

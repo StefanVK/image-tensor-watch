@@ -117,6 +117,8 @@ export async function run(): Promise<void> {
   expectTensor('scalar', [], 'float32', i => i.info!.width === 1 && i.info!.height === 1);
   expectTensor('big5', [2, 3, 4, 5, 6], 'float32');
   expectTensor('expanded', [16, 32], 'float32', i => i.info!.bytes === 16 * 32 * 4);
+  expectTensor('feat', [64, 32, 32], 'float32');
+  await at('feat', [13, 5, 7], Math.sin(7 * (13 % 8 + 1) * 0.2) * Math.cos(5 * (Math.floor(13 / 8) + 1) * 0.2), 1e-5);
   expectTensor('ptr', [8, 48, 64], 'float32');
   expectTensor('*ptr', [8, 48, 64], 'float32');
   check('undefined tensor reports an error', byExpr('undef', 'locals')?.status === 'error' && /no storage/.test(byExpr('undef', 'locals')?.error ?? ''), JSON.stringify(byExpr('undef')));
@@ -145,7 +147,7 @@ export async function run(): Promise<void> {
   // Dump tensors for the webview harness (test/harness).
   if (process.env.IW_OUT) {
     const dumpOut: Record<string, unknown>[] = [];
-    for (const expr of ['chw', 'nchw', 'hwc_u8', 'mask', 'labels', 'big5', 'perm', 'vec', 'bf16']) {
+    for (const expr of ['chw', 'nchw', 'hwc_u8', 'mask', 'labels', 'big5', 'perm', 'vec', 'bf16', 'feat']) {
       const it = byExpr(expr, 'locals');
       const t = it ? await controller.tensorFor(it.id) : undefined;
       if (!it || !t) continue;

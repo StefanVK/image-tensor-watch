@@ -57,6 +57,26 @@ if (torchDump) {
       layout: '2h', linked: false,
       views: [{ itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [1, 2, 0, 0], active: 1, channelsLast: false }, viewport: { cx: 4, cy: 3, scale: 70 } }, { itemId: id('big5'), opts: { colormap: 'turbo' } }],
     },
+    tiles: {
+      layout: '2h', linked: true,
+      views: [
+        { itemId: id('feat'), opts: { colormap: 'viridis' }, slice: { shape: [64, 32, 32], index: [13, 0, 0], active: 0, channelsLast: false, tiles: true } },
+        { itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [1, 2, 0, 0], active: 1, channelsLast: false, tiles: true } },
+      ],
+      hover: { view: 0, x: 0.3, y: 0.3 },
+    },
+    // Tile view interaction, checked by test/harness/tensor-check.mjs.
+    'tile-actions': {
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat') }],
+      actions: [
+        { click: 'button[title^="Show all slices"]', view: 0 }, { snap: 'tiles on' },
+        { hover: { view: 0, x: 0.5, y: 0.2 } }, { snap: 'tile hover' },
+        { wheel: 'canvas', view: 0, deltaY: 400, times: 1 }, { snap: 'tile scroll' },
+        { tap: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'tile selected' },
+        { click: 'button[title^="Show all slices"]', view: 0 }, { key: 'Escape', view: 0 }, { snap: 'tiles esc' },
+      ],
+    },
     // Wheel / key / slider interaction, checked by test/harness/tensor-check.mjs.
     'tensor-actions': {
       layout: '2h', linked: false,
@@ -127,6 +147,7 @@ setTimeout(async () => {
         dims: x.querySelector('.dims-bar').style.display === 'none' ? '' : x.querySelector('.dims-bar').textContent,
         active: [...x.querySelectorAll('.dim.active')].map(d => d.dataset.axis).join(','),
         status: x.querySelector('.status-left').textContent,
+        tiles: x.querySelector('.canvas-wrap').classList.contains('tiles'),
         right: x.querySelector('.status-right').textContent,
       })) });
     } else if (a.wheel) {
@@ -142,6 +163,13 @@ setTimeout(async () => {
       const c = views()[a.hover.view].querySelector('.view-canvas');
       const r = c.getBoundingClientRect();
       c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width * a.hover.x, clientY: r.top + r.height * a.hover.y, bubbles: true }));
+    } else if (a.tap) {
+      const c = views()[a.tap.view].querySelector('.view-canvas');
+      const r = c.getBoundingClientRect();
+      const o = { clientX: r.left + r.width * a.tap.x, clientY: r.top + r.height * a.tap.y, bubbles: true, pointerId: 1, button: 0 };
+      c.dispatchEvent(new PointerEvent('pointermove', o));
+      c.dispatchEvent(new PointerEvent('pointerdown', o));
+      c.dispatchEvent(new PointerEvent('pointerup', o));
     } else if (a.click) {
       v.querySelector(a.click).click();
     }

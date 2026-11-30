@@ -12,7 +12,7 @@ const browser = [process.env.BROWSER, 'C:\\Program Files (x86)\\Microsoft\\Edge\
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find(b => existsSync(b));
 if (!browser) throw new Error('no Edge/Chrome found; set BROWSER');
 const dom = execFileSync(browser, ['--headless=new', '--disable-gpu', '--window-size=1400,860', '--virtual-time-budget=8000',
-  `--user-data-dir=${mkdtempSync(join(tmpdir(), 'iw-menu-'))}`, '--dump-dom', pathToFileURL(page).href], { encoding: 'utf8' });
+  `--user-data-dir=${mkdtempSync(join(tmpdir(), 'iw-menu-'))}`, '--dump-dom', pathToFileURL(page).href], { encoding: 'utf8', maxBuffer: 256 << 20 });
 const m = dom.match(/<pre id="menu-result">([\s\S]*?)<\/pre>/);
 assert.ok(m, 'no menu result in page');
 const r = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));

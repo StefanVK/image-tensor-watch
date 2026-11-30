@@ -8,19 +8,25 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
-const page = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'out', 'harness', 'tensor-actions.html');
-if (!existsSync(page)) throw new Error('no tensor-actions page: run the torch e2e suite, then make.mjs');
+const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'out', 'harness');
 const browser = [process.env.BROWSER, 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find(b => existsSync(b));
 if (!browser) throw new Error('no Edge/Chrome found; set BROWSER');
-const dom = execFileSync(browser, ['--headless=new', '--disable-gpu', '--window-size=1400,860', '--virtual-time-budget=10000',
-  `--user-data-dir=${mkdtempSync(join(tmpdir(), 'iw-tensor-'))}`, '--dump-dom', pathToFileURL(page).href], { encoding: 'utf8' });
-const m = dom.match(/<pre id="tensor-result">([\s\S]*?)<\/pre>/);
-assert.ok(m, 'no tensor result in page');
-const snaps = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
-for (const s of snaps) console.log(`${s.step}:\n  ${s.views.map(v => `${v.title} | dims "${v.dims}" active ${v.active} | ${v.status} | ${v.right}`).join('\n  ')}`);
-const at = step => snaps.find(s => s.step === step).views;
 
+/** Runs a harness page's actions and returns its snapshots by step name. */
+function run(name) {
+  const page = join(dir, `${name}.html`);
+  if (!existsSync(page)) throw new Error(`no ${name} page: run the torch e2e suite, then make.mjs`);
+  const dom = execFileSync(browser, ['--headless=new', '--disable-gpu', '--window-size=1400,860', '--virtual-time-budget=10000',
+    `--user-data-dir=${mkdtempSync(join(tmpdir(), 'iw-tensor-'))}`, '--dump-dom', pathToFileURL(page).href], { encoding: 'utf8', maxBuffer: 256 << 20 });
+  const m = dom.match(/<pre id="tensor-result">([\s\S]*?)<\/pre>/);
+  assert.ok(m, `no tensor result in ${name}`);
+  const snaps = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+  for (const s of snaps) console.log(`${s.step}:\n  ${s.views.map(v => `${v.title} | dims "${v.dims}" active ${v.active}${v.tiles ? ' TILES' : ''} | ${v.status} | ${v.right}`).join('\n  ')}`);
+  return step => snaps.find(s => s.step === step).views;
+}
+
+let at = run('tensor-actions');
 // nchw [2, 4, 24, 32]: index axes 0 and 1, the innermost (1) active by default.
 assert.match(at('initial')[0].title, /^nchw {2}\[2, 4, 24, 32\] float32 {2}\[0, 0, :, :\]$/);
 assert.equal(at('initial')[0].active, '1');
@@ -49,3 +55,19 @@ assert.equal(at('initial')[1].dims, 'channels last');
 assert.match(at('channels last off')[1].title, /\[0, :, :\]$/);
 assert.match(at('channels last off')[1].dims, /dim 0.*0 \/ 40/);
 console.log('tensor slicing: ok');
+
+// Tile view over feat [64, 32, 32]: hover shows the tile's index, wheel scrolls, a click selects.
+at = run('tile-actions');
+assert.equal(at('tiles on')[0].tiles, true);
+assert.match(at('tiles on')[0].status, /^64 slices along dim 0/);
+const th = at('tile hover')[0].status.match(/^\[(\d+), (\d+), (\d+)\] {2}(-?[\d.e-]+)$/);
+assert.ok(th, at('tile hover')[0].status);
+const [tc, ty, tx, tv] = th.slice(1).map(Number);
+assert.ok(Math.abs(tv - Math.sin(tx * (tc % 8 + 1) * 0.2) * Math.cos(ty * (Math.floor(tc / 8) + 1) * 0.2)) < 1e-4, `tile value ${tv}`);
+assert.equal(at('tile scroll')[0].tiles, true);
+assert.equal(at('tile selected')[0].tiles, false);
+const picked = Number(at('tile selected')[0].title.match(/\[(\d+), :, :\]$/)[1]);
+assert.ok(picked > 0 && picked < 64, `selected ${picked}`);
+assert.equal(at('tiles esc')[0].tiles, false);
+assert.match(at('tiles esc')[0].title, new RegExp(`\\[${picked}, :, :\\]$`));
+console.log('tile view: ok');

@@ -55,6 +55,11 @@ int main() {
   at::Tensor scalar = at::scalar_tensor(3.5, at::kFloat);
   at::Tensor big5 = at::arange(2 * 3 * 4 * 5 * 6, at::kFloat).reshape({2, 3, 4, 5, 6});
   at::Tensor expanded = at::arange(32, at::kFloat).reshape({1, 32}).expand({16, 32}); // stride 0
+  // A CNN-like stack of 64 feature maps (32x32), each a different stripe pattern.
+  at::Tensor cidx = at::arange(64, at::kFloat).reshape({64, 1, 1});
+  at::Tensor ys = at::arange(32, at::kFloat).reshape({1, 32, 1});
+  at::Tensor xs = at::arange(32, at::kFloat).reshape({1, 1, 32});
+  at::Tensor feat = at::sin(xs * (cidx.remainder(8) + 1) * 0.2) * at::cos(ys * (cidx.div(8, "floor") + 1) * 0.2);
   at::Tensor undef;
   std::vector<at::Tensor> list{chw, sliced};
   at::Tensor* ptr = &chw;
