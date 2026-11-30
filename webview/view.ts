@@ -1,6 +1,7 @@
-import type { PackedImage } from '../src/core/image';
-import { channelNames, isFloatType } from '../src/core/pixelTypes';
+import type { PackedImage, PixelArray } from '../src/core/image';
+import { channelNames, DisplayFormat, isFloatType } from '../src/core/pixelTypes';
 import { ChannelStats, ColormapName, computeStats, DisplayOptions, effectiveRange, formatValue, RangeMode, renderRgba } from '../src/core/render';
+import { canChannelsLast, defaultChannelsLast, sliceGeometry, SliceGeometry, sliceOffset } from '../src/core/tensor';
 import type { ItemInfo } from '../src/protocol';
 import { button, el, select } from './dom';
 
@@ -8,13 +9,27 @@ export interface LoadedImage {
   id: string;
   generation: number;
   info: ItemInfo;
+  /** The image (for tensors: the default slice, used for thumbnails). */
   packed: PackedImage;
   partial: boolean;
   stats?: ChannelStats[];
+  /** N-d tensor: all elements in C order; views show 2-D slices of it. */
+  tensor?: { shape: number[]; data: PixelArray; stats: Map<number, ChannelStats[]> };
 }
 
 export function statsOf(img: LoadedImage): ChannelStats[] {
   return (img.stats ??= computeStats(img.packed));
+}
+
+/** Whole-tensor statistics per channel (channels = size of the last axis when it holds channels). */
+export function tensorStats(img: LoadedImage, channels: number): ChannelStats[] {
+  const t = img.tensor!;
+  let s = t.stats.get(channels);
+  if (!s) {
+    s = computeStats({ width: t.data.length / channels, height: 1, channels, elementType: img.info.elementType, data: t.data });
+    t.stats.set(channels, s);
+  }
+  return s;
 }
 
 /** Image coordinates at the view center + screen pixels per image pixel. */
@@ -25,6 +40,17 @@ export interface ViewOptions {
   customRange?: [number, number];
   channel: number;
   colormap: ColormapName;
+}
+
+/** Which 2-D slice of a tensor a view shows. */
+export interface SliceState {
+  /** Shape the state belongs to (reset when the shape changes). */
+  shape: number[];
+  /** Index per axis (display axes ignored). */
+  index: number[];
+  /** Axis stepped by Shift+wheel / PageUp / PageDown; -1 when there is none. */
+  active: number;
+  channelsLast: boolean;
 }
 
 export const DEFAULT_OPTIONS: ViewOptions = { rangeMode: 'type', channel: -1, colormap: 'gray' };
@@ -44,9 +70,20 @@ export interface ViewHost {
   readonly hostId: string;
 }
 
+/** What a view draws: an image, or one 2-D slice of a tensor. */
+interface Frame {
+  packed: PackedImage;
+  stats: ChannelStats[];
+  format: DisplayFormat;
+  /** Tensor slice geometry (undefined for images). */
+  geom?: SliceGeometry;
+}
+
 const MIN_SCALE = 1 / 64;
 const MAX_SCALE = 512;
 const MIN_FONT = 7;
+/** Wheel delta (pixels) per slice step: one notch of a mouse wheel. */
+const SLICE_WHEEL_STEP = 100;
 
 export class ImageView {
   readonly el: HTMLElement;
@@ -61,6 +98,7 @@ export class ImageView {
   private readonly rangeHi: HTMLInputElement;
   private readonly channelSel: HTMLSelectElement;
   private readonly cmapSel: HTMLSelectElement;
+  private readonly dimsBar: HTMLElement;
 
   itemId: string | undefined;
   image: LoadedImage | undefined;
@@ -68,6 +106,7 @@ export class ImageView {
   message: string | undefined;
   viewport: Viewport = { cx: 0, cy: 0, scale: 1 };
   opts: ViewOptions = { ...DEFAULT_OPTIONS };
+  slice: SliceState = { shape: [], index: [], active: -1, channelsLast: false };
   /** Hovered pixel, possibly mirrored from a linked view. */
   hover: { x: number; y: number } | undefined;
   private needsFit = true;
@@ -76,10 +115,15 @@ export class ImageView {
   private menuPixel: { x: number; y: number } | undefined;
   private menuContextKey = '';
   private bitmap: { key: string; canvas: HTMLCanvasElement; rgba: Uint8ClampedArray } | undefined;
+  private frameCache: { key: string; frame: Frame } | undefined;
   private drag: { x: number; y: number; cx: number; cy: number } | undefined;
   private mouse: { x: number; y: number } | undefined;
   private frame = 0;
   private fontFamily = 'monospace';
+  private wheelAccum = 0;
+  private dimsKey = '';
+  /** Item whose tensor defaults (auto range) were applied. */
+  private tensorDefaultsFor: string | undefined;
 
   constructor(private readonly host: ViewHost, readonly index: number) {
     this.canvas = el('canvas', { class: 'view-canvas', tabindex: '0' });
@@ -95,7 +139,7 @@ export class ImageView {
       this.syncControls();
       this.optionsChanged();
     });
-    this.rangeSel.title = 'Display range';
+    this.rangeSel.title = 'Display range (tensors: over the whole tensor)';
     const onRange = () => {
       const lo = Number(this.rangeLo.value), hi = Number(this.rangeHi.value);
       if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) { this.opts.customRange = [lo, hi]; this.optionsChanged(); }
@@ -118,12 +162,14 @@ export class ImageView {
       button('PNG', 'Save as PNG', () => this.host.onSave(this)),
     );
     const header = el('div', { class: 'view-header' }, this.title, controls);
+    this.dimsBar = el('div', { class: 'dims-bar' });
+    this.dimsBar.style.display = 'none';
     this.statusLeft = el('span', { class: 'status-left' });
     this.statusRight = el('span', { class: 'status-right' });
     const status = el('div', { class: 'view-status' }, this.statusLeft, this.statusRight);
     const wrap = el('div', { class: 'canvas-wrap' }, this.canvas, this.overlay);
     this.wrap = wrap;
-    this.el = el('div', { class: 'view' }, header, wrap, status);
+    this.el = el('div', { class: 'view' }, header, this.dimsBar, wrap, status);
     this.fontFamily = getComputedStyle(document.body).getPropertyValue('--vscode-editor-font-family').trim() || 'monospace';
 
     new ResizeObserver(() => this.requestDraw()).observe(wrap);
@@ -140,12 +186,14 @@ export class ImageView {
 
   /** Assigns an item; `keepViewport` keeps the zoom/pan (linked views, same-size images). */
   setItem(id: string | undefined, image: LoadedImage | undefined, keepViewport: boolean): void {
-    const prev = this.image;
+    const prev = this.image ? this.currentFrame() : undefined;
     const changedItem = id !== this.itemId;
     this.itemId = id;
+    if (changedItem) { this.tensorDefaultsFor = undefined; this.slice = { shape: [], index: [], active: -1, channelsLast: false }; }
     this.setImage(image);
     if (changedItem && !keepViewport) {
-      const same = prev && image && prev.info.width === image.info.width && prev.info.height === image.info.height;
+      const cur = this.image ? this.currentFrame() : undefined;
+      const same = prev && cur && prev.packed.width === cur.packed.width && prev.packed.height === cur.packed.height;
       if (!same) this.needsFit = true;
     }
     if (changedItem) { this.opts.channel = -1; this.syncControls(); }
@@ -156,8 +204,36 @@ export class ImageView {
     if (image && !this.image) this.needsFit = this.needsFit || this.viewport.scale === 1 && this.viewport.cx === 0;
     this.image = image;
     this.bitmap = undefined;
+    this.frameCache = undefined;
     if (image) this.message = undefined;
+    if (image?.tensor) this.applyTensorDefaults(image);
     this.updateMenuContext();
+    this.syncControls();
+    this.requestDraw();
+  }
+
+  /** First tensor image of an item: whole-tensor auto range; slice state kept unless the shape changed. */
+  private applyTensorDefaults(image: LoadedImage): void {
+    const shape = image.tensor!.shape;
+    if (this.tensorDefaultsFor !== image.id) {
+      this.tensorDefaultsFor = image.id;
+      if (this.opts.rangeMode === 'type' && image.info.tensor?.dtype !== 'bool') this.opts.rangeMode = 'auto';
+    }
+    if (JSON.stringify(this.slice.shape) !== JSON.stringify(shape)) {
+      const keepIndex = this.slice.shape.length === shape.length;
+      const channelsLast = keepIndex ? this.slice.channelsLast && canChannelsLast(shape) : defaultChannelsLast(shape);
+      const g = sliceGeometry(shape, channelsLast);
+      const index = shape.map((n, d) => (keepIndex ? Math.min(this.slice.index[d] ?? 0, n - 1) : 0));
+      const active = g.indexAxes.includes(this.slice.active) && keepIndex ? this.slice.active : g.indexAxes.length ? g.indexAxes[g.indexAxes.length - 1] : -1;
+      this.slice = { shape: [...shape], index, active, channelsLast };
+    }
+  }
+
+  /** Restores persisted slice state (applied when a tensor of the same shape arrives). */
+  setSlice(s: SliceState): void {
+    this.slice = { shape: [...s.shape], index: [...s.index], active: s.active, channelsLast: s.channelsLast };
+    this.frameCache = undefined;
+    this.bitmap = undefined;
     this.syncControls();
     this.requestDraw();
   }
@@ -187,13 +263,146 @@ export class ImageView {
     this.host.onOptionsChange(this);
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Frames and tensor slices
+
+  /** The current image or tensor slice (call only with an image). */
+  private currentFrame(): Frame {
+    const img = this.image!;
+    if (!img.tensor) return { packed: img.packed, stats: statsOf(img), format: img.info.format };
+    const s = this.slice;
+    const key = `${img.id}|${img.generation}|${s.channelsLast}|${s.index.join(',')}`;
+    if (this.frameCache?.key === key) return this.frameCache.frame;
+    const { shape, data } = img.tensor;
+    const g = sliceGeometry(shape, s.channelsLast);
+    const off = sliceOffset(shape, g, s.index);
+    const n = g.width * g.height * g.channels;
+    const packed: PackedImage = { width: g.width, height: g.height, channels: g.channels, elementType: img.info.elementType, data: data.subarray(off, off + n) };
+    const format: DisplayFormat = g.channels === 1 ? 'GRAY' : g.channels === 2 ? 'RG' : g.channels === 3 ? 'RGB' : 'RGBA';
+    const frame = { packed, stats: tensorStats(img, g.channels), format, geom: g };
+    this.frameCache = { key, frame };
+    return frame;
+  }
+
+  /** Steps the index of a tensor axis (clamped); returns whether it changed. */
+  stepAxis(axis: number, delta: number): boolean {
+    const img = this.image;
+    if (!img?.tensor || axis < 0 || axis >= this.slice.shape.length) return false;
+    const n = this.slice.shape[axis];
+    const k = Math.min(n - 1, Math.max(0, (this.slice.index[axis] ?? 0) + delta));
+    if (k === this.slice.index[axis]) return false;
+    this.slice.index[axis] = k;
+    this.sliceChanged();
+    return true;
+  }
+
+  private setAxisIndex(axis: number, k: number): void {
+    if (this.slice.index[axis] === k) return;
+    this.slice.index[axis] = k;
+    this.sliceChanged();
+  }
+
+  private setActiveAxis(axis: number): void {
+    if (this.slice.active === axis) return;
+    this.slice.active = axis;
+    this.syncDims();
+    this.host.onOptionsChange(this);
+  }
+
+  private sliceChanged(): void {
+    this.frameCache = undefined;
+    this.bitmap = undefined;
+    this.syncControls();
+    this.updateHover();
+    this.requestDraw();
+    this.host.onOptionsChange(this);
+  }
+
+  /** The dims bar: one slider per index axis, plus the channels-last toggle. */
+  private syncDims(): void {
+    const img = this.image;
+    const t = img?.tensor;
+    const g = t ? sliceGeometry(t.shape, this.slice.channelsLast) : undefined;
+    const showCl = !!t && canChannelsLast(t.shape);
+    if (!t || !g || (!g.indexAxes.length && !showCl)) {
+      if (this.dimsKey) { this.dimsBar.replaceChildren(); this.dimsBar.style.display = 'none'; this.dimsKey = ''; }
+      return;
+    }
+    const key = `${t.shape.join(',')}|${this.slice.channelsLast}`;
+    if (key !== this.dimsKey) {
+      this.dimsKey = key;
+      const parts: HTMLElement[] = [];
+      for (const d of g.indexAxes) {
+        const range = el('input', { type: 'range', min: '0', max: String(t.shape[d] - 1), step: '1', class: 'dim-slider' });
+        range.addEventListener('input', () => { this.setActiveAxis(d); this.setAxisIndex(d, Number(range.value)); });
+        const label = el('span', { class: 'dim-label' }, `dim ${d}`);
+        const value = el('span', { class: 'dim-value' });
+        const dim = el('span', { class: 'dim', title: `Dimension ${d} (${t.shape[d]}): mouse wheel here, or Shift+wheel / PageUp / PageDown over the image when active` }, label, range, value);
+        dim.dataset.axis = String(d);
+        dim.addEventListener('mousedown', () => this.setActiveAxis(d));
+        // Plain wheel over a slider steps that axis.
+        dim.addEventListener('wheel', e => {
+          e.preventDefault();
+          this.setActiveAxis(d);
+          this.wheelStep(e.deltaY || e.deltaX, e.deltaMode, d);
+        }, { passive: false });
+        parts.push(dim);
+      }
+      if (showCl) {
+        const cb = el('input', { type: 'checkbox' });
+        cb.checked = this.slice.channelsLast;
+        cb.addEventListener('change', () => {
+          this.slice.channelsLast = cb.checked;
+          const g2 = sliceGeometry(t.shape, cb.checked);
+          if (!g2.indexAxes.includes(this.slice.active)) this.slice.active = g2.indexAxes.length ? g2.indexAxes[g2.indexAxes.length - 1] : -1;
+          this.opts.channel = -1;
+          this.needsFit = true;
+          this.sliceChanged();
+        });
+        parts.push(el('label', { class: 'dim-cl', title: `Show the last dimension (${t.shape[t.shape.length - 1]}) as color channels` }, cb, 'channels last'));
+      }
+      this.dimsBar.replaceChildren(...parts);
+      this.dimsBar.style.display = '';
+    }
+    for (const dim of Array.from(this.dimsBar.querySelectorAll<HTMLElement>('.dim'))) {
+      const d = Number(dim.dataset.axis);
+      const k = this.slice.index[d] ?? 0;
+      const range = dim.querySelector('input')!;
+      if (Number(range.value) !== k) range.value = String(k);
+      dim.querySelector('.dim-value')!.textContent = `${k} / ${t.shape[d]}`;
+      dim.classList.toggle('active', d === this.slice.active);
+    }
+  }
+
+  /** Accumulates wheel delta into slice steps (one per mouse-wheel notch, smooth for trackpads). */
+  private wheelStep(delta: number, deltaMode: number, axis: number): void {
+    const d = deltaMode === 1 ? delta * 33 : deltaMode === 2 ? delta * 400 : delta;
+    if (Math.sign(d) !== Math.sign(this.wheelAccum)) this.wheelAccum = 0;
+    this.wheelAccum += d;
+    const steps = Math.trunc(this.wheelAccum / SLICE_WHEEL_STEP);
+    if (!steps) return;
+    this.wheelAccum -= steps * SLICE_WHEEL_STEP;
+    this.stepAxis(axis, steps);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+
   private syncControls(): void {
     const img = this.image;
     const label = this.itemId ? this.host.labelFor(this.itemId) : '';
-    if (img) {
+    const fr = img ? this.currentFrame() : undefined;
+    if (img && fr) {
       const i = img.info;
-      this.title.textContent = `${label}  ${i.width}×${i.height} ${i.elementType}×${i.channels}${i.channels > 1 ? ' ' + i.format : ''}${img.partial ? ' (partially unreadable)' : ''}`;
-      this.title.title = `${label}\ntype: ${i.typeName}\nvia: ${i.source}\n${i.width} x ${i.height}, ${i.channels} channel(s) ${i.elementType}, ${i.format}`;
+      const p = fr.packed;
+      if (img.tensor) {
+        const shape = img.tensor.shape;
+        const sl = shape.map((n, d) => (fr.geom!.indexAxes.includes(d) ? String(this.slice.index[d] ?? 0) : ':')).join(', ');
+        this.title.textContent = `${label}  [${shape.join(', ')}] ${i.tensor!.dtype}${fr.geom!.indexAxes.length ? `  [${sl}]` : ''}${img.partial ? ' (partially unreadable)' : ''}`;
+        this.title.title = `${label}\ntype: ${i.typeName}\nvia: ${i.source}\nshape [${shape.join(', ')}] ${i.tensor!.dtype}\nslice [${sl}]: ${p.width} x ${p.height}, ${p.channels} channel(s)`;
+      } else {
+        this.title.textContent = `${label}  ${i.width}×${i.height} ${i.elementType}×${i.channels}${i.channels > 1 ? ' ' + i.format : ''}${img.partial ? ' (partially unreadable)' : ''}`;
+        this.title.title = `${label}\ntype: ${i.typeName}\nvia: ${i.source}\n${i.width} x ${i.height}, ${i.channels} channel(s) ${i.elementType}, ${i.format}`;
+      }
     } else {
       this.title.textContent = label || 'Drop or click an image';
       this.title.title = label;
@@ -205,8 +414,8 @@ export class ImageView {
       if (document.activeElement !== this.rangeLo) this.rangeLo.value = String(this.opts.customRange[0]);
       if (document.activeElement !== this.rangeHi) this.rangeHi.value = String(this.opts.customRange[1]);
     }
-    const nc = img?.info.channels ?? 1;
-    const names = img ? channelNames(img.info.format, nc) : [];
+    const nc = fr?.packed.channels ?? 1;
+    const names = fr ? channelNames(fr.format, nc) : [];
     const wanted = ['-1', ...Array.from({ length: nc }, (_, k) => String(k))].join(',');
     if (this.channelSel.dataset.opts !== wanted) {
       this.channelSel.replaceChildren(
@@ -218,19 +427,19 @@ export class ImageView {
     if (this.opts.channel >= nc) this.opts.channel = -1;
     this.channelSel.value = String(this.opts.channel);
     this.channelSel.style.display = nc > 1 ? '' : 'none';
-    const singleChannel = nc === 1 || this.opts.channel >= 0 || img?.info.format === 'GRAY';
+    const singleChannel = nc === 1 || this.opts.channel >= 0 || fr?.format === 'GRAY';
     this.cmapSel.style.display = singleChannel ? '' : 'none';
     this.cmapSel.value = this.opts.colormap;
+    this.syncDims();
   }
 
   private displayOptions(): DisplayOptions {
-    const i = this.image!.info;
-    return { ...this.opts, format: i.format, imageRange: i.range };
+    return { ...this.opts, format: this.currentFrame().format, imageRange: this.image!.info.range };
   }
 
   currentRange(): [number, number] {
-    const img = this.image!;
-    return effectiveRange(img.packed, statsOf(img), this.displayOptions());
+    const fr = this.currentFrame();
+    return effectiveRange(fr.packed, fr.stats, this.displayOptions());
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -241,11 +450,11 @@ export class ImageView {
   }
 
   fit(notify = false): void {
-    const img = this.image;
     const { w, h } = this.size();
-    if (!img || w === 0 || h === 0) { this.needsFit = true; return; }
-    const s = Math.min(w / img.info.width, h / img.info.height);
-    this.viewport = { cx: img.info.width / 2, cy: img.info.height / 2, scale: clamp(s, MIN_SCALE, MAX_SCALE) };
+    if (!this.image || w === 0 || h === 0) { this.needsFit = true; return; }
+    const p = this.currentFrame().packed;
+    const s = Math.min(w / p.width, h / p.height);
+    this.viewport = { cx: p.width / 2, cy: p.height / 2, scale: clamp(s, MIN_SCALE, MAX_SCALE) };
     this.needsFit = false;
     this.requestDraw();
     if (notify) this.host.onViewportChange(this);
@@ -282,6 +491,11 @@ export class ImageView {
     c.addEventListener('wheel', e => {
       e.preventDefault();
       if (!this.image) return;
+      // Shift+wheel steps the active tensor axis (Chromium reports Shift+wheel as deltaX).
+      if (e.shiftKey && this.image.tensor && this.slice.active >= 0) {
+        this.wheelStep(e.deltaY || e.deltaX, e.deltaMode, this.slice.active);
+        return;
+      }
       const r = c.getBoundingClientRect();
       const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
       this.zoomTo(this.viewport.scale * Math.pow(2, -d / 240), { x: e.clientX - r.left, y: e.clientY - r.top });
@@ -325,7 +539,9 @@ export class ImageView {
       else if (e.key === '1') this.zoomTo(1);
       else if (e.key === '+' || e.key === '=') this.zoomTo(this.viewport.scale * 2);
       else if (e.key === '-') this.zoomTo(this.viewport.scale / 2);
-      else if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+      else if ((e.key === 'PageDown' || e.key === 'PageUp') && this.image?.tensor && this.slice.active >= 0) {
+        this.stepAxis(this.slice.active, e.key === 'PageDown' ? 1 : -1);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
         const t = this.pixelText();
         if (t) this.host.onCopy(t);
       } else return;
@@ -346,12 +562,12 @@ export class ImageView {
   }
 
   private updateHover(): void {
-    const img = this.image;
     let px: { x: number; y: number } | undefined;
-    if (img && this.mouse) {
+    if (this.image && this.mouse) {
+      const fp = this.currentFrame().packed;
       const p = this.toImage(this.mouse.x, this.mouse.y);
       const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (x >= 0 && y >= 0 && x < img.info.width && y < img.info.height) px = { x, y };
+      if (x >= 0 && y >= 0 && x < fp.width && y < fp.height) px = { x, y };
     }
     if (px?.x !== this.hover?.x || px?.y !== this.hover?.y) {
       this.hover = px;
@@ -384,7 +600,7 @@ export class ImageView {
     const px = this.menuPixel ?? this.hover;
     switch (command) {
       case 'copyPixel': if (px) this.host.onCopy(this.pixelValueText(px)); break;
-      case 'copyPixelWithPos': if (px) this.host.onCopy(`(${px.x}, ${px.y}) ${this.pixelValueText(px)}`); break;
+      case 'copyPixelWithPos': if (px) this.host.onCopy(`${this.positionText(px)} ${this.pixelValueText(px)}`); break;
       case 'fit': this.fit(true); break;
       case 'zoom1': this.zoomTo(1); break;
       case 'savePng': this.host.onSave(this); break;
@@ -408,7 +624,7 @@ export class ImageView {
           navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]),
           new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 2000)),
         ]);
-        this.host.onNotify('info', `Copied ${c.width}\u00d7${c.height} image to the clipboard.`);
+        this.host.onNotify('info', `Copied ${c.width}×${c.height} image to the clipboard.`);
         return;
       } catch {
         // fall through to the extension host
@@ -423,52 +639,64 @@ export class ImageView {
     return String(Number(v.toPrecision(t === 'FLOAT64' ? 17 : 9)));
   }
 
+  /** "(x, y)" for images; the full tensor index "[n, c, y, x]" for tensors. */
+  private positionText(px: { x: number; y: number }): string {
+    const img = this.image;
+    if (!img?.tensor) return `(${px.x}, ${px.y})`;
+    const nd = img.tensor.shape.length;
+    // Axes up to the displayed X; with channels last the channel axis follows as ":".
+    const disp = this.slice.channelsLast && canChannelsLast(img.tensor.shape) ? nd - 1 : nd;
+    const idx = img.tensor.shape.slice(0, disp).map((_, d) => (d === disp - 1 ? px.x : d === disp - 2 ? px.y : this.slice.index[d] ?? 0));
+    return `[${idx.join(', ')}${disp < nd ? ', :' : ''}]`;
+  }
+
   /** Full-precision values of a pixel, comma separated. */
   private pixelValueText(px: { x: number; y: number }): string {
-    const img = this.image;
-    if (!img || px.x >= img.info.width || px.y >= img.info.height) return '';
+    if (!this.image) return '';
+    const p = this.currentFrame().packed;
+    if (px.x >= p.width || px.y >= p.height) return '';
     return this.pixelValues(px.x, px.y).map(v => this.valueText(v)).join(', ');
   }
 
   /** Mirrors the hovered pixel of a linked view. */
   setLinkedHover(px: { x: number; y: number } | undefined): void {
     if (this.mouse) return;
-    const img = this.image;
-    this.hover = px && img && px.x < img.info.width && px.y < img.info.height ? px : undefined;
+    const p = this.image ? this.currentFrame().packed : undefined;
+    this.hover = px && p && px.x < p.width && px.y < p.height ? px : undefined;
     this.requestDraw();
     this.updateStatus();
   }
 
   private pixelValues(x: number, y: number): number[] {
-    const img = this.image!;
-    const { width, channels } = img.packed;
+    const { width, channels, data } = this.currentFrame().packed;
     const o = (y * width + x) * channels;
-    return Array.from(img.packed.data.subarray(o, o + channels));
+    return Array.from(data.subarray(o, o + channels));
   }
 
   private pixelText(): string | undefined {
     if (!this.image || !this.hover) return undefined;
-    return `(${this.hover.x}, ${this.hover.y}) ${this.pixelValueText(this.hover)}`;
+    return `${this.positionText(this.hover)} ${this.pixelValueText(this.hover)}`;
   }
 
   updateStatus(): void {
     const img = this.image;
     if (!img) { this.statusLeft.textContent = ''; this.statusRight.textContent = ''; return; }
+    const fr = this.currentFrame();
     const isF = isFloatType(img.info.elementType);
     let left = '';
     if (this.hover) {
-      const names = channelNames(img.info.format, img.info.channels);
+      const names = channelNames(fr.format, fr.packed.channels);
       const vals = this.pixelValues(this.hover.x, this.hover.y);
-      left = `(${this.hover.x}, ${this.hover.y})  ` + vals.map((v, k) => `${names[k] ? names[k] + ':' : ''}${formatValue(v, isF, 6)}`).join('  ');
+      left = `${this.positionText(this.hover)}  ` + vals.map((v, k) => `${names[k] ? names[k] + ':' : ''}${formatValue(v, isF, 6)}`).join('  ');
     }
     this.statusLeft.textContent = left;
     const [lo, hi] = this.currentRange();
-    const st = statsOf(img);
+    const st = fr.stats;
     const ch = this.opts.channel >= 0 ? [st[this.opts.channel]] : st;
     const mn = Math.min(...ch.map(s => s.min)), mx = Math.max(...ch.map(s => s.max));
     const nan = st.reduce((a, s) => a + s.nan, 0), inf = st.reduce((a, s) => a + s.inf, 0);
     this.statusRight.textContent =
-      `min ${formatValue(mn, isF)} max ${formatValue(mx, isF)}${nan ? ` NaN ${nan}` : ''}${inf ? ` Inf ${inf}` : ''}` +
+      `${img.tensor ? 'tensor ' : ''}min ${formatValue(mn, isF)} max ${formatValue(mx, isF)}${nan ? ` NaN ${nan}` : ''}${inf ? ` Inf ${inf}` : ''}` +
       `  |  range [${formatValue(lo, isF)}, ${formatValue(hi, isF)}]  |  ${formatZoom(this.viewport.scale)}`;
   }
 
@@ -483,10 +711,11 @@ export class ImageView {
   private ensureBitmap(): { canvas: HTMLCanvasElement; rgba: Uint8ClampedArray } | undefined {
     const img = this.image;
     if (!img) return undefined;
-    const key = `${img.id}|${img.generation}|${JSON.stringify(this.opts)}`;
+    const fr = this.currentFrame();
+    const key = `${img.id}|${img.generation}|${JSON.stringify(this.opts)}|${img.tensor ? `${this.slice.channelsLast}|${this.slice.index.join(',')}` : ''}`;
     if (this.bitmap?.key === key) return this.bitmap;
-    const { width: w, height: h } = img.info;
-    const rgba = renderRgba(img.packed, this.currentRange(), this.displayOptions());
+    const { width: w, height: h } = fr.packed;
+    const rgba = renderRgba(fr.packed, this.currentRange(), this.displayOptions());
     const cv = this.bitmap?.canvas.width === w && this.bitmap.canvas.height === h ? this.bitmap.canvas : el('canvas', { width: String(w), height: String(h) });
     cv.getContext('2d')!.putImageData(new ImageData(rgba, w, h), 0, 0);
     this.bitmap = { key, canvas: cv, rgba };
@@ -515,6 +744,7 @@ export class ImageView {
     if (this.needsFit) this.fit();
 
     const bm = this.ensureBitmap()!;
+    const fp = this.currentFrame().packed;
     const v = this.viewport;
     const o = this.toScreen(0, 0);
     ctx.setTransform(dpr * v.scale, 0, 0, dpr * v.scale, dpr * o.x, dpr * o.y);
@@ -524,7 +754,7 @@ export class ImageView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Image border.
-    const iw = img.info.width, ih = img.info.height;
+    const iw = fp.width, ih = fp.height;
     ctx.strokeStyle = 'rgba(128,128,128,0.6)';
     ctx.lineWidth = 1 / dpr;
     ctx.strokeRect(o.x, o.y, iw * v.scale, ih * v.scale);
@@ -557,15 +787,16 @@ export class ImageView {
 
   private drawPixelValues(rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, o: { x: number; y: number }): void {
     const img = this.image!;
+    const fp = this.currentFrame().packed;
     const s = this.viewport.scale;
-    const nc = img.packed.channels;
+    const nc = fp.channels;
     const chans = this.opts.channel >= 0 ? [this.opts.channel] : Array.from({ length: Math.min(nc, 4) }, (_, k) => k);
     const lines = chans.length;
     let fs = Math.min(13, Math.floor(s / (lines * 1.2 + 0.4)));
     if (fs < MIN_FONT || (x1 - x0) * (y1 - y0) > 20000) return;
     const ctx = this.ctx;
     const isF = isFloatType(img.info.elementType);
-    const { width, data } = img.packed;
+    const { width, data } = fp;
 
     // Pick the most significant digits (floats: 4, 3, 2) and the largest font that fit a pixel.
     ctx.font = `${fs}px ${this.fontFamily}`;

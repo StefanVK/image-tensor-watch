@@ -11,6 +11,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dumpFile = ['dump-cppvsdbg.json', 'dump-lldb.json'].map(f => join(root, 'out', 'e2e', f)).find(existsSync);
 if (!dumpFile) throw new Error('run the e2e suite first (npm run test:e2e)');
 const dump = JSON.parse(readFileSync(dumpFile, 'utf8'));
+// Tensors from the libtorch e2e suite (IW_SUITE=torch), if it ran.
+const torchDump = ['dump-torch-cppvsdbg.json', 'dump-torch-lldb.json'].map(f => join(root, 'out', 'e2e', f)).find(existsSync);
+if (torchDump) dump.push(...JSON.parse(readFileSync(torchDump, 'utf8')));
 const js = readFileSync(join(root, 'dist', 'webview.js'), 'utf8');
 const css = readFileSync(join(root, 'media', 'webview.css'), 'utf8');
 const outDir = join(root, 'out', 'harness');
@@ -43,6 +46,36 @@ const scenarios = {
   },
 };
 
+if (torchDump) {
+  Object.assign(scenarios, {
+    tensor: {
+      layout: '2h', linked: false,
+      views: [{ itemId: id('chw'), opts: { colormap: 'viridis' }, slice: { shape: [8, 48, 64], index: [5, 0, 0], active: 0, channelsLast: false } }, { itemId: id('hwc_u8') }],
+      hover: { view: 0, x: 0.5, y: 0.5 },
+    },
+    'tensor-nchw': {
+      layout: '2h', linked: false,
+      views: [{ itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [1, 2, 0, 0], active: 1, channelsLast: false }, viewport: { cx: 4, cy: 3, scale: 70 } }, { itemId: id('big5'), opts: { colormap: 'turbo' } }],
+    },
+    // Wheel / key / slider interaction, checked by test/harness/tensor-check.mjs.
+    'tensor-actions': {
+      layout: '2h', linked: false,
+      views: [{ itemId: id('nchw') }, { itemId: id('hwc_u8') }],
+      actions: [
+        { snap: 'initial' },
+        { wheel: 'canvas', view: 0, shift: true, deltaY: 100, times: 3 }, { snap: 'shift-wheel x3' },
+        { wheel: 'canvas', view: 0, shift: true, deltaY: 100, times: 2 }, { snap: 'shift-wheel x2 more (clamped)' },
+        { wheel: 'canvas', view: 0, shift: true, deltaY: 30, times: 2 }, { snap: 'trackpad 2x30 (no step)' },
+        { wheel: 'dim0', view: 0, deltaY: 100, times: 1 }, { snap: 'wheel over dim 0' },
+        { key: 'PageUp', view: 0 }, { snap: 'PageUp (dim 0 active now)' },
+        { wheel: 'canvas', view: 0, deltaY: -240, times: 1 }, { snap: 'plain wheel zooms' },
+        { hover: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'hover' },
+        { click: '.dim-cl input', view: 1 }, { snap: 'channels last off' },
+      ],
+    },
+  });
+}
+
 const theme = `
 :root {
   --vscode-font-family: "Segoe UI", sans-serif; --vscode-font-size: 13px; --vscode-editor-font-family: Consolas, monospace;
@@ -55,13 +88,14 @@ const theme = `
 for (const [name, sc] of Object.entries(scenarios)) {
   const persisted = {
     layout: sc.layout, linked: sc.linked, sidebarWidth: 230, sidebarHidden: false, active: 0,
-    views: sc.views.map(v => ({ itemId: v.itemId, opts: { rangeMode: 'type', channel: -1, colormap: 'gray', ...(v.opts ?? {}) }, viewport: v.viewport })),
+    views: sc.views.map(v => ({ itemId: v.itemId, opts: { rangeMode: 'type', channel: -1, colormap: 'gray', ...(v.opts ?? {}) }, viewport: v.viewport, slice: v.slice })),
   };
   const mock = `
 const DUMP = ${JSON.stringify(dump)};
 const PERSISTED = ${JSON.stringify(persisted)};
 const HOVER = ${JSON.stringify(sc.hover ?? null)};
 const MENU_TEST = ${JSON.stringify(!!sc.menuTest)};
+const ACTIONS = ${JSON.stringify(sc.actions ?? null)};
 window.__posted = [];
 function b64(s) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
 window.acquireVsCodeApi = () => ({
@@ -79,6 +113,45 @@ window.acquireVsCodeApi = () => ({
     }
   },
 });
+setTimeout(async () => {
+  if (!ACTIONS) return;
+  const views = () => document.querySelectorAll('.view');
+  const snaps = [];
+  // Note: the zoom in the status bar is only updated on redraw (animation frame) or hover.
+  const tick = () => new Promise(r => setTimeout(r, 60));
+  for (const a of ACTIONS) {
+    const v = views()[a.view ?? 0];
+    if (a.snap) {
+      snaps.push({ step: a.snap, views: [...views()].slice(0, 2).map(x => ({
+        title: x.querySelector('.view-title').textContent,
+        dims: x.querySelector('.dims-bar').style.display === 'none' ? '' : x.querySelector('.dims-bar').textContent,
+        active: [...x.querySelectorAll('.dim.active')].map(d => d.dataset.axis).join(','),
+        status: x.querySelector('.status-left').textContent,
+        right: x.querySelector('.status-right').textContent,
+      })) });
+    } else if (a.wheel) {
+      const target = a.wheel === 'canvas' ? v.querySelector('.view-canvas') : v.querySelector('.dim[data-axis="' + a.wheel.slice(3) + '"]');
+      const r = target.getBoundingClientRect();
+      for (let k = 0; k < (a.times ?? 1); k++) {
+        target.dispatchEvent(new WheelEvent('wheel', { deltaY: a.deltaY, shiftKey: !!a.shift, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+        await tick();
+      }
+    } else if (a.key) {
+      v.querySelector('.view-canvas').dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true, cancelable: true }));
+    } else if (a.hover) {
+      const c = views()[a.hover.view].querySelector('.view-canvas');
+      const r = c.getBoundingClientRect();
+      c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width * a.hover.x, clientY: r.top + r.height * a.hover.y, bubbles: true }));
+    } else if (a.click) {
+      v.querySelector(a.click).click();
+    }
+    await tick();
+  }
+  const pre = document.createElement('pre');
+  pre.id = 'tensor-result';
+  pre.textContent = JSON.stringify(snaps);
+  document.body.append(pre);
+}, 600);
 setTimeout(() => {
   if (!HOVER) return;
   const c = document.querySelectorAll('.view-canvas')[HOVER.view];

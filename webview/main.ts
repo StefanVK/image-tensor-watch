@@ -3,7 +3,8 @@ import { isFloatType } from '../src/core/pixelTypes';
 import { effectiveRange, renderRgba } from '../src/core/render';
 import type { FromWebview, HostState, ItemState, ToWebview } from '../src/protocol';
 import { button, el } from './dom';
-import { DEFAULT_OPTIONS, ImageView, LoadedImage, statsOf, ViewHost, ViewOptions, Viewport } from './view';
+import { defaultChannelsLast, sliceGeometry } from '../src/core/tensor';
+import { DEFAULT_OPTIONS, ImageView, LoadedImage, SliceState, statsOf, ViewHost, ViewOptions, Viewport } from './view';
 
 interface VsCodeApi { postMessage(m: FromWebview): void; getState(): unknown; setState(s: unknown): void }
 declare function acquireVsCodeApi(): VsCodeApi;
@@ -20,7 +21,7 @@ interface Persisted {
   sidebarWidth: number;
   sidebarHidden: boolean;
   active: number;
-  views: { itemId?: string; opts: ViewOptions; viewport?: Viewport }[];
+  views: { itemId?: string; opts: ViewOptions; viewport?: Viewport; slice?: SliceState }[];
 }
 
 class App implements ViewHost {
@@ -66,6 +67,7 @@ class App implements ViewHost {
         v.itemId = sv.itemId;
         v.setOptions({ ...DEFAULT_OPTIONS, ...sv.opts });
         if (sv.viewport) v.setViewport(sv.viewport);
+        if (sv.slice) v.setSlice(sv.slice);
       }
       this.views.push(v);
     }
@@ -128,7 +130,7 @@ class App implements ViewHost {
   private persist(): void {
     const s: Persisted = {
       layout: this.layout, linked: this.linked, sidebarWidth: this.sidebarWidth, sidebarHidden: this.sidebarHidden,
-      active: this.active, views: this.views.map(v => ({ itemId: v.itemId, opts: v.opts, viewport: v.viewport })),
+      active: this.active, views: this.views.map(v => ({ itemId: v.itemId, opts: v.opts, viewport: v.viewport, slice: v.slice })),
     };
     vscode.setState(s);
   }
@@ -179,9 +181,20 @@ class App implements ViewHost {
     switch (m.type) {
       case 'state': this.onState(m.state); break;
       case 'image': {
-        const packed = { width: m.info.width, height: m.info.height, channels: m.info.channels, elementType: m.info.elementType, data: pixelView(m.info.elementType, m.buffer) };
-        const img: LoadedImage = { id: m.id, generation: m.generation, info: m.info, packed, partial: m.partial };
+        const data = pixelView(m.info.elementType, m.buffer);
+        let img: LoadedImage;
+        if (m.info.tensor) {
+          // The whole tensor; `packed` is its default slice (thumbnails).
+          const shape = m.info.tensor.shape;
+          const g = sliceGeometry(shape, defaultChannelsLast(shape));
+          const packed = { width: g.width, height: g.height, channels: g.channels, elementType: m.info.elementType, data: data.subarray(0, g.width * g.height * g.channels) };
+          img = { id: m.id, generation: m.generation, info: m.info, packed, partial: m.partial, tensor: { shape, data, stats: new Map() } };
+        } else {
+          const packed = { width: m.info.width, height: m.info.height, channels: m.info.channels, elementType: m.info.elementType, data };
+          img = { id: m.id, generation: m.generation, info: m.info, packed, partial: m.partial };
+        }
         this.images.set(m.id, img);
+        this.evictLarge();
         this.errors.delete(m.id);
         this.thumbs.delete(m.id);
         for (const v of this.views) if (v.itemId === m.id) v.setImage(img);
@@ -262,6 +275,17 @@ class App implements ViewHost {
     }
   }
 
+  /** Drops large images that no visible view shows (they are re-requested when shown again). */
+  private evictLarge(): void {
+    const shown = new Set(this.visibleViews().map(v => v.itemId));
+    for (const [id, img] of this.images) {
+      if (!shown.has(id) && img.packed.data.byteLength + (img.tensor?.data.byteLength ?? 0) > THUMB_MAX_BYTES) {
+        this.images.delete(id);
+        this.requested.delete(id);
+      }
+    }
+  }
+
   private assign(v: ImageView, id: string): void {
     const it0 = this.item(id);
     // Cached pixels are only shown while the item is valid (or being re-evaluated).
@@ -281,6 +305,7 @@ class App implements ViewHost {
               : err && err.generation === this.state.generation ? err.error : 'Loading…');
     }
     this.requestNeeded();
+    this.evictLarge();
     this.renderList();
     this.persist();
   }
@@ -347,7 +372,9 @@ class App implements ViewHost {
     const err = this.errors.get(it.id);
     if (it.status === 'ok' && it.info) {
       const i = it.info;
-      desc = `${i.width}×${i.height} ${i.elementType}${i.channels > 1 ? '×' + i.channels : ''}`;
+      desc = i.tensor
+        ? `[${i.tensor.shape.join('×')}] ${i.tensor.dtype}`
+        : `${i.width}×${i.height} ${i.elementType}${i.channels > 1 ? '×' + i.channels : ''}`;
       if (err && err.generation === this.state.generation) desc += ` — ${err.error}`;
     } else if (it.status === 'error') desc = it.error ?? 'error';
     else if (it.status === 'pending') desc = 'evaluating…';
@@ -412,7 +439,7 @@ class App implements ViewHost {
       }
     }
     small.data = sd;
-    const opts = { rangeMode: isFloatType(img.info.elementType) ? 'auto' as const : 'type' as const, channel: -1, colormap: 'gray' as const, format: img.info.format, imageRange: img.info.range };
+    const opts = { rangeMode: isFloatType(img.info.elementType) || img.tensor ? 'auto' as const : 'type' as const, channel: -1, colormap: 'gray' as const, format: img.info.format, imageRange: img.info.range };
     const range = effectiveRange(img.packed, statsOf(img), opts);
     const rgba = renderRgba(small, range, opts);
     const c = el('canvas', { class: 'thumb', width: String(tw), height: String(th) });

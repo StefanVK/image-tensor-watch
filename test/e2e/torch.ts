@@ -2,6 +2,7 @@
 //
 //   set LIBTORCH=<libtorch or pip torch dir> & set IW_TORCH_PATH=<dirs with the torch DLLs and deps>
 //   set IW_WORKSPACE=torch& set IW_SUITE=torch& node out/test/e2e/run.js cppvsdbg|lldb
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ImageWatchApi } from '../../src/extension';
@@ -140,6 +141,18 @@ export async function run(): Promise<void> {
   await at('big5', [1, 2, 3, 4, 5], 719);
   await at('expanded', [7, 13], 13);
   await at('ptr', [3, 10, 20], pattern(0, 3, 10, 20));
+
+  // Dump tensors for the webview harness (test/harness).
+  if (process.env.IW_OUT) {
+    const dumpOut: Record<string, unknown>[] = [];
+    for (const expr of ['chw', 'nchw', 'hwc_u8', 'mask', 'labels', 'big5', 'perm', 'vec', 'bf16']) {
+      const it = byExpr(expr, 'locals');
+      const t = it ? await controller.tensorFor(it.id) : undefined;
+      if (!it || !t) continue;
+      dumpOut.push({ id: it.id, section: it.section, expr, info: it.info, data: Buffer.from(t.data.buffer, t.data.byteOffset, t.data.byteLength).toString('base64') });
+    }
+    fs.writeFileSync(path.join(process.env.IW_OUT, `dump-torch-${debuggerType}.json`), JSON.stringify(dumpOut));
+  }
 
   await waitFor('webview image requests', () => controller.stats.ready > 0 && controller.stats.imagesSent > 0, 20000).catch(() => undefined);
   check('webview loaded and requested images', controller.stats.ready > 0 && controller.stats.imagesSent > 0, JSON.stringify(controller.stats));
