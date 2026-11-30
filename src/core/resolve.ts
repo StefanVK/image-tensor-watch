@@ -17,6 +17,7 @@ import {
 } from './pixelTypes';
 import { TensorInfo, validateTensorInfo } from './tensor';
 import { isTorchTensorType, resolveTorchTensor } from './torch';
+import { metaExpr, NotATensor, parseMeta, pythonTensorInfo } from './python';
 
 export interface EvalResult {
   value: string;
@@ -51,6 +52,8 @@ export interface ResolveContext {
   userDescriptors: readonly TypeDescriptor[];
   /** Use built-in descriptors (cv::Mat, ...). */
   builtins: boolean;
+  /** Python debug session (debugpy): only torch tensors, read through evaluate. */
+  python?: boolean;
 }
 
 export type ImageSource = 'mem' | 'descriptor' | 'natvis-debugger' | 'natvis-extension' | 'builtin' | 'array';
@@ -79,6 +82,19 @@ export type ResolvedLeaf = { kind: 'image'; image: ResolvedImage } | { kind: 'te
 /** Resolves a watch expression (no @-operators) to an image or an N-d tensor. */
 export async function resolveLeaf(backend: DebugBackend, expression: string, ctx: ResolveContext): Promise<ResolvedLeaf> {
   const expr = expression.trim();
+  if (ctx.python) {
+    // Python (debugpy): torch tensors only.
+    let tensor: TensorInfo;
+    try {
+      const r = await backend.evaluate(metaExpr(expr));
+      tensor = pythonTensorInfo(expr, parseMeta(r.value));
+    } catch (e) {
+      throw new ResolveError(e instanceof Error ? e.message : String(e), e instanceof NotATensor);
+    }
+    const err = validateTensorInfo(tensor);
+    if (err) throw new ResolveError(err);
+    return { kind: 'tensor', tensor: { tensor, typeName: 'torch.Tensor', source: 'python', expr } };
+  }
   if (ctx.builtins && !parseMemSyntax(expr)) {
     let typeName = '';
     let memRef: string | undefined;

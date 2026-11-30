@@ -1,12 +1,13 @@
 import * as vscode from 'vscode';
 import { ImageInfo, PackedImage, packImage, PixelArray, planeLayouts, totalByteLength } from '../core/image';
-import { gatherTensor, PackedTensor, TensorInfo, tensorByteSpan, tensorReadStart } from '../core/tensor';
+import { gatherTensor, PackedTensor, TensorInfo, tensorByteSpan, tensorDenseBytes, tensorReadStart } from '../core/tensor';
+import { chunkExpr, isPythonTensorType, parsePyStr, releaseExpr, snapshotExpr, snapshotSizeExpr } from '../core/python';
 import { isTorchTensorType } from '../core/torch';
 import { normalizeTypeName, pointeeType } from '../core/natvis';
 import { isKnownImageType, ResolveContext, ResolveError } from '../core/resolve';
 import { evaluateTree, leaves, ResolvedNode, resolveTree, treeBytes } from '../core/tree';
 import { readSettings, Settings, TypeRegistry } from '../debug/config';
-import { DapBackend, MemoryReadError, readMemory } from '../debug/dap';
+import { DapBackend, evaluateIn, isPythonSession, MemoryReadError, readMemory } from '../debug/dap';
 import { LocalEvalBackend } from '../core/localEval';
 import { FromWebview, HostState, ItemInfo, ItemState, Section, ToWebview } from '../protocol';
 import { copyPngToClipboard } from './clipboard';
@@ -26,6 +27,8 @@ interface Item {
 interface WatchEntry { id: string; expr: string }
 
 const WATCHES_KEY = 'imageWatch.watches';
+/** Bytes per base64 evaluate for Python tensors (1 MB: ~65 ms; much larger strings get slow in debugpy). */
+const PY_CHUNK = 1 << 20;
 const PRIMITIVE = /^(unsigned |signed )?(char|short|int|long|long long|float|double|bool|wchar_t|char8_t|char16_t|char32_t|__int64|size_t|u?int\d+_t)$/;
 
 export class ImageWatchController implements vscode.Disposable {
@@ -43,6 +46,9 @@ export class ImageWatchController implements vscode.Disposable {
   private pendingShow: { id: string; newView?: boolean } | undefined;
   /** Locals of the last refresh, to rebuild the item list when watches change. */
   private lastLocals: { expr: string; probed: boolean }[] = [];
+  /** Frame of the current generation (Python tensors are fetched by evaluating in it). */
+  private frameId: number | undefined;
+  private snapshotCounter = 0;
   /** Per debug session data (learned struct layouts), by session id. */
   private readonly sessionCaches = new Map<string, Map<string, unknown>>();
   /** Cancels memory reads of a superseded generation. */
@@ -310,8 +316,11 @@ export class ImageWatchController implements vscode.Disposable {
     let sessionCache = this.sessionCaches.get(session.id);
     if (!sessionCache) this.sessionCaches.set(session.id, sessionCache = new Map());
     const dap = new DapBackend(session, frameId, sessionCache);
-    const backend = new LocalEvalBackend(dap);
-    const ctx: ResolveContext = { natvis: this.registry.natvis, userDescriptors: this.registry.descriptors, builtins: settings.builtinTypes };
+    const python = isPythonSession(session);
+    // C/C++ expressions are partly evaluated locally; Python ones always by the debugger.
+    const backend = python ? dap : new LocalEvalBackend(dap);
+    const ctx: ResolveContext = { natvis: this.registry.natvis, userDescriptors: this.registry.descriptors, builtins: settings.builtinTypes, python };
+    this.frameId = frameId;
 
     let locals: { expr: string; probed: boolean }[] = [];
     if (settings.localsEnabled) {
@@ -345,7 +354,7 @@ export class ImageWatchController implements vscode.Disposable {
     // Probed locals that turned out not to be images are dropped.
     this.items = this.items.filter(i => !(i.probed && i.state.status === 'unavailable'));
     this.stats.lastRefreshMs = Date.now() - tRefresh;
-    this.log.appendLine(`refresh #${gen}: ${this.items.length} items in ${this.stats.lastRefreshMs} ms (locals scan ${this.stats.lastLocalsMs} ms, ${backend.stats.local} local / ${backend.stats.remote} debugger evaluations)`);
+    this.log.appendLine(`refresh #${gen}: ${this.items.length} items in ${this.stats.lastRefreshMs} ms (locals scan ${this.stats.lastLocalsMs} ms${backend instanceof LocalEvalBackend ? `, ${backend.stats.local} local / ${backend.stats.remote} debugger evaluations` : ''})`);
     this.postState();
   }
 
@@ -387,6 +396,11 @@ export class ImageWatchController implements vscode.Disposable {
       if (out.length >= 64) break;
       const expr = v.evaluateName || v.name;
       if (!expr || seen.has(expr)) continue;
+      if (ctx.python) {
+        // By type name only (probing would evaluate every Python variable).
+        if (isPythonTensorType(v.type)) { seen.add(expr); out.push({ expr, probed: false }); }
+        continue;
+      }
       const t = normalizeTypeName(v.type ?? '');
       if (!t) continue;
       const pointee = pointeeType(t);
@@ -448,13 +462,43 @@ export class ImageWatchController implements vscode.Disposable {
 
   private async fetchTensor(session: vscode.DebugSession, t: TensorInfo, settings: Settings, token?: { cancelled: boolean }): Promise<PackedTensor & { partial: boolean }> {
     const t0 = Date.now();
-    if (t.source.kind !== 'memory') throw new Error('internal: unsupported tensor source');
+    if (t.source.kind === 'python') {
+      const bytes = await this.fetchPythonBytes(session, this.frameId, t.source.expr, tensorDenseBytes(t), token);
+      const packed = gatherTensor(t, bytes);
+      this.log.appendLine(`read Python tensor [${t.shape.join(', ')}] ${t.dtype} (${bytes.length} bytes) in ${Date.now() - t0} ms`);
+      return { ...packed, partial: false };
+    }
     const chunk = Math.max(4, settings.readChunkKB) * 1024;
     const span = tensorByteSpan(t);
     const { bytes, unreadable } = await readMemory(session, tensorReadStart(t as TensorInfo & { source: { kind: 'memory' } }), span, chunk, token);
     const packed = gatherTensor(t, bytes);
     this.log.appendLine(`read tensor [${t.shape.join(', ')}] ${t.dtype} (${span} bytes) in ${Date.now() - t0} ms${unreadable ? `, ${unreadable} unreadable bytes` : ''}`);
     return { ...packed, partial: unreadable > 0 };
+  }
+
+  /**
+   * A Python tensor's bytes: snapshot once (contiguous CPU uint8 copy in sys.__dict__), read in base64
+   * chunks with the "clipboard" context (not truncated), then released.
+   */
+  private async fetchPythonBytes(session: vscode.DebugSession, frameId: number | undefined, expr: string, byteLength: number, token?: { cancelled: boolean }): Promise<Uint8Array> {
+    const key = `_image_watch_snapshot_${process.pid}_${++this.snapshotCounter}`;
+    try {
+      await evaluateIn(session, frameId, snapshotExpr(expr, key), 'watch');
+      const size = Number(await evaluateIn(session, frameId, snapshotSizeExpr(key), 'watch'));
+      if (size !== byteLength) throw new Error(`tensor changed while reading (${size} bytes, expected ${byteLength})`);
+      const out = new Uint8Array(byteLength);
+      for (let off = 0; off < byteLength; off += PY_CHUNK) {
+        if (token?.cancelled) throw new MemoryReadError('cancelled');
+        const end = Math.min(byteLength, off + PY_CHUNK);
+        const b64 = parsePyStr(await evaluateIn(session, frameId, chunkExpr(key, off, end), 'clipboard'));
+        const chunk = Buffer.from(b64, 'base64');
+        if (chunk.length !== end - off) throw new Error(`short read of the tensor (${chunk.length} of ${end - off} bytes)`);
+        out.set(chunk, off);
+      }
+      return out;
+    } finally {
+      await evaluateIn(session, frameId, releaseExpr(key), 'watch').catch(() => undefined);
+    }
   }
 
   private async fetchPixels(session: vscode.DebugSession, info: ImageInfo, settings: Settings, token?: { cancelled: boolean }): Promise<{ packed: PackedImage; partial: boolean }> {

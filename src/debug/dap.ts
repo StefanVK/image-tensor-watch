@@ -92,6 +92,17 @@ export class DapBackend implements DebugBackend {
   }
 }
 
+/** Python debug sessions (debugpy, and the older "python" type). */
+export function isPythonSession(session: vscode.DebugSession): boolean {
+  return session.type === 'debugpy' || session.type === 'python';
+}
+
+/** One uncached evaluate in a given context ("clipboard" is not truncated by debugpy); returns `result`. */
+export async function evaluateIn(session: vscode.DebugSession, frameId: number | undefined, expr: string, context: 'watch' | 'clipboard' | 'repl'): Promise<string> {
+  const resp = await traced(`evaluate[${context}] ${expr.slice(0, 120)}`, session.customRequest('evaluate', { expression: expr, frameId, context }));
+  return String(resp?.result ?? '');
+}
+
 export class MemoryReadError extends Error {}
 
 /**
