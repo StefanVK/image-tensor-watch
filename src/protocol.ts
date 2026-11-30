@@ -1,0 +1,55 @@
+// Messages between the extension host and the Image Watch webview.
+import type { DisplayFormat, ElementType } from './core/pixelTypes';
+
+export type Section = 'watch' | 'locals';
+
+export interface ItemInfo {
+  width: number;
+  height: number;
+  channels: number;          // channels after packing (NV12/YUY2 -> 3)
+  elementType: ElementType;
+  format: DisplayFormat;
+  bytes: number;             // bytes that will be read from the debuggee
+  typeName: string;
+  source: string;
+  range?: [number, number];
+}
+
+export interface ItemState {
+  id: string;
+  section: Section;
+  expr: string;
+  status: 'ok' | 'error' | 'pending' | 'unavailable';
+  error?: string;
+  info?: ItemInfo;
+}
+
+export interface HostState {
+  generation: number;
+  debugging: boolean;
+  running: boolean;
+  frameName?: string;
+  items: ItemState[];
+}
+
+export type ToWebview =
+  | { type: 'state'; state: HostState }
+  | {
+      type: 'image'; id: string; generation: number; info: ItemInfo;
+      buffer: ArrayBuffer;   // packed interleaved pixels (FLOAT16 as float32)
+      partial: boolean;      // some bytes were unreadable (zero-filled)
+    }
+  | { type: 'imageError'; id: string; generation: number; error: string }
+  | { type: 'show'; id: string; newView?: boolean }
+  | { type: 'saved'; path: string };
+
+export type FromWebview =
+  | { type: 'ready' }
+  | { type: 'addWatch'; expr: string }
+  | { type: 'editWatch'; id: string; expr: string }
+  | { type: 'removeWatch'; id: string }
+  | { type: 'requestImage'; id: string; generation: number }
+  | { type: 'refresh' }
+  | { type: 'savePng'; name: string; dataUrl: string }
+  | { type: 'copy'; text: string }
+  | { type: 'log'; text: string };

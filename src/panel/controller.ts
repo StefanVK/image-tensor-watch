@@ -1,0 +1,392 @@
+import * as vscode from 'vscode';
+import { ImageInfo, PackedImage, packImage, planeLayouts, totalByteLength } from '../core/image';
+import { normalizeTypeName, pointeeType } from '../core/natvis';
+import { displayFormatFor } from '../core/pixelTypes';
+import { isKnownImageType, ResolveContext, ResolvedImage, resolveImage, ResolveError } from '../core/resolve';
+import { readSettings, Settings, TypeRegistry } from '../debug/config';
+import { DapBackend, readMemory } from '../debug/dap';
+import { FromWebview, HostState, ItemInfo, ItemState, Section, ToWebview } from '../protocol';
+
+interface Item {
+  id: string;
+  section: Section;
+  expr: string;
+  state: ItemState;
+  resolved?: ResolvedImage;
+  /** Locals found by probing (type not known up front) are dropped if they are not images. */
+  probed?: boolean;
+}
+
+interface WatchEntry { id: string; expr: string }
+
+const WATCHES_KEY = 'imageWatch.watches';
+const PRIMITIVE = /^(unsigned |signed )?(char|short|int|long|long long|float|double|bool|wchar_t|char8_t|char16_t|char32_t|__int64|size_t|u?int\d+_t)$/;
+
+export class ImageWatchController implements vscode.Disposable {
+  private watches: WatchEntry[];
+  private nextId: number;
+  private items: Item[] = [];
+  private generation = 0;
+  private debugging = false;
+  private running = false;
+  private readonly hosts = new Set<vscode.Webview>();
+  private readonly pixelCache = new Map<string, { generation: number; promise: Promise<{ packed: PackedImage; partial: boolean }> }>();
+  private refreshTimer: NodeJS.Timeout | undefined;
+  private refreshChain: Promise<void> = Promise.resolve();
+  private readonly disposables: vscode.Disposable[] = [];
+  private pendingShow: { id: string; newView?: boolean } | undefined;
+
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly registry: TypeRegistry,
+    private readonly log: vscode.OutputChannel,
+  ) {
+    this.watches = context.workspaceState.get<WatchEntry[]>(WATCHES_KEY, []);
+    this.nextId = this.watches.reduce((m, w) => Math.max(m, Number(w.id.slice(2)) || 0), 0) + 1;
+    this.rebuildItems([]);
+
+    const controller = this;
+    this.disposables.push(
+      vscode.debug.registerDebugAdapterTrackerFactory('*', {
+        createDebugAdapterTracker(session) {
+          return {
+            onDidSendMessage(m: { type: string; event?: string; command?: string; success?: boolean }) {
+              if (vscode.debug.activeDebugSession && session.id !== vscode.debug.activeDebugSession.id) return;
+              if (m.type === 'event') {
+                if (m.event === 'stopped') { controller.running = false; controller.scheduleRefresh(250); }
+                else if (m.event === 'continued') { controller.running = true; controller.postState(); }
+                else if (m.event === 'invalidated' || m.event === 'memory') controller.scheduleRefresh(100);
+              } else if (m.type === 'response' && m.success && (m.command === 'setVariable' || m.command === 'setExpression')) {
+                controller.scheduleRefresh(100);
+              }
+            },
+            onWillReceiveMessage(m: { type: string; command?: string }) {
+              if (m.type === 'request' && (m.command === 'continue' || m.command === 'next' || m.command === 'stepIn' || m.command === 'stepOut' || m.command === 'reverseContinue' || m.command === 'stepBack')) {
+                if (!vscode.debug.activeDebugSession || session.id === vscode.debug.activeDebugSession.id) {
+                  controller.running = true;
+                  controller.postState();
+                }
+              }
+            },
+          };
+        },
+      }),
+      vscode.debug.onDidChangeActiveStackItem(() => this.scheduleRefresh(30)),
+      vscode.debug.onDidChangeActiveDebugSession(() => this.scheduleRefresh(30)),
+      vscode.debug.onDidStartDebugSession(s => {
+        this.registry.setLaunchConfiguration(s.configuration, s.workspaceFolder);
+        this.running = true;
+        this.scheduleRefresh(30);
+      }),
+      vscode.debug.onDidTerminateDebugSession(() => this.scheduleRefresh(30)),
+      this.registry.onDidChange(() => this.scheduleRefresh(30)),
+      vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('imageWatch')) this.scheduleRefresh(30); }),
+    );
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Hosts (webview panel / webview view)
+
+  attach(webview: vscode.Webview): vscode.Disposable {
+    this.hosts.add(webview);
+    const sub = webview.onDidReceiveMessage((m: FromWebview) => void this.onMessage(webview, m));
+    return new vscode.Disposable(() => { sub.dispose(); this.hosts.delete(webview); });
+  }
+
+  private post(webview: vscode.Webview | undefined, msg: ToWebview): void {
+    const targets = webview ? [webview] : [...this.hosts];
+    for (const w of targets) void w.postMessage(msg).then(undefined, () => undefined);
+  }
+
+  private hostState(): HostState {
+    return {
+      generation: this.generation,
+      debugging: this.debugging,
+      running: this.running,
+      items: this.items.map(i => i.state),
+    };
+  }
+
+  postState(webview?: vscode.Webview): void {
+    this.post(webview, { type: 'state', state: this.hostState() });
+  }
+
+  private async onMessage(webview: vscode.Webview, m: FromWebview): Promise<void> {
+    switch (m.type) {
+      case 'ready':
+        this.postState(webview);
+        if (this.pendingShow) { this.post(webview, { type: 'show', ...this.pendingShow }); this.pendingShow = undefined; }
+        break;
+      case 'addWatch': this.addWatch(m.expr); break;
+      case 'editWatch': {
+        const w = this.watches.find(x => x.id === m.id);
+        if (w && m.expr.trim()) { w.expr = m.expr.trim(); this.saveWatches(); this.scheduleRefresh(0); }
+        break;
+      }
+      case 'removeWatch': this.removeWatch(m.id); break;
+      case 'refresh': this.scheduleRefresh(0); break;
+      case 'requestImage': await this.sendImage(webview, m.id, m.generation); break;
+      case 'copy': await vscode.env.clipboard.writeText(m.text); break;
+      case 'log': this.log.appendLine(`[webview] ${m.text}`); break;
+      case 'savePng': {
+        const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+        const name = m.name.replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'image';
+        const uri = await vscode.window.showSaveDialog({
+          defaultUri: folder ? vscode.Uri.joinPath(folder, `${name}.png`) : undefined,
+          filters: { 'PNG image': ['png'] },
+        });
+        if (!uri) return;
+        const b64 = m.dataUrl.replace(/^data:image\/png;base64,/, '');
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(b64, 'base64'));
+        this.post(webview, { type: 'saved', path: uri.fsPath });
+        break;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Watch list
+
+  addWatch(expr: string, show = false): string | undefined {
+    const e = expr.trim();
+    if (!e) return undefined;
+    let w = this.watches.find(x => x.expr === e);
+    if (!w) {
+      w = { id: `w:${this.nextId++}`, expr: e };
+      this.watches.push(w);
+      this.saveWatches();
+    }
+    if (show) {
+      this.pendingShow = { id: w.id };
+      this.post(undefined, { type: 'show', id: w.id });
+    }
+    this.scheduleRefresh(0);
+    return w.id;
+  }
+
+  removeWatch(id: string): void {
+    this.watches = this.watches.filter(w => w.id !== id);
+    this.saveWatches();
+    this.items = this.items.filter(i => i.id !== id);
+    this.postState();
+  }
+
+  clearWatches(): void {
+    this.watches = [];
+    this.saveWatches();
+    this.items = this.items.filter(i => i.section !== 'watch');
+    this.postState();
+  }
+
+  private saveWatches(): void {
+    void this.context.workspaceState.update(WATCHES_KEY, this.watches);
+  }
+
+  /** Rebuilds the item list from watches + locals, keeping existing item state. */
+  private rebuildItems(locals: { expr: string; probed: boolean }[]): void {
+    const old = new Map(this.items.map(i => [i.id, i]));
+    const mk = (id: string, section: Section, expr: string, probed = false): Item => {
+      const prev = old.get(id);
+      if (prev && prev.expr === expr) return prev;
+      return { id, section, expr, probed, state: { id, section, expr, status: 'pending' } };
+    };
+    this.items = [
+      ...this.watches.map(w => mk(w.id, 'watch', w.expr)),
+      ...locals.map(l => mk(`l:${l.expr}`, 'locals', l.expr, l.probed)),
+    ];
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Refresh
+
+  scheduleRefresh(delayMs: number): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined;
+      this.refreshChain = this.refreshChain.then(() => this.refresh()).catch(e => this.log.appendLine(`refresh failed: ${e}`));
+    }, delayMs);
+  }
+
+  /** Resolves when pending refreshes are done (used by tests). */
+  async settle(): Promise<void> {
+    while (this.refreshTimer) await new Promise(r => setTimeout(r, 20));
+    await this.refreshChain;
+  }
+
+  private async activeFrame(session: vscode.DebugSession): Promise<number | undefined> {
+    const item = vscode.debug.activeStackItem;
+    if (item instanceof vscode.DebugStackFrame && item.session.id === session.id) return item.frameId;
+    let threadId: number | undefined;
+    if (item instanceof vscode.DebugThread && item.session.id === session.id) threadId = item.threadId;
+    try {
+      if (threadId === undefined) {
+        const threads = await session.customRequest('threads');
+        threadId = threads?.threads?.[0]?.id;
+      }
+      if (threadId === undefined) return undefined;
+      const st = await session.customRequest('stackTrace', { threadId, startFrame: 0, levels: 1 });
+      return st?.stackFrames?.[0]?.id;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async refresh(): Promise<void> {
+    const settings = readSettings();
+    const session = vscode.debug.activeDebugSession;
+    this.debugging = !!session;
+    if (!session) {
+      this.running = false;
+      this.generation++;
+      this.pixelCache.clear();
+      this.rebuildItems([]);
+      for (const i of this.items) { i.resolved = undefined; i.state = { ...i.state, status: 'unavailable', error: undefined, info: undefined }; }
+      this.postState();
+      return;
+    }
+    const frameId = this.running ? undefined : await this.activeFrame(session);
+    if (frameId === undefined) {
+      this.postState();
+      return;
+    }
+    this.running = false;
+    const gen = ++this.generation;
+    this.pixelCache.clear();
+    const backend = new DapBackend(session, frameId);
+    const ctx: ResolveContext = { natvis: this.registry.natvis, userDescriptors: this.registry.descriptors, builtins: settings.builtinTypes };
+
+    let locals: { expr: string; probed: boolean }[] = [];
+    if (settings.localsEnabled) {
+      try {
+        locals = await this.scanLocals(backend, ctx, settings);
+      } catch (e) {
+        this.log.appendLine(`locals scan failed: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    if (gen !== this.generation) return;
+    this.rebuildItems(locals);
+
+    await Promise.all(this.items.map(async item => {
+      try {
+        const r = await resolveImage(backend, item.expr, ctx);
+        item.resolved = r;
+        item.state = { id: item.id, section: item.section, expr: item.expr, status: 'ok', info: this.itemInfo(r, settings) };
+      } catch (e) {
+        item.resolved = undefined;
+        const msg = e instanceof Error ? e.message : String(e);
+        const notImage = e instanceof ResolveError && e.notAnImage;
+        item.state = { id: item.id, section: item.section, expr: item.expr, status: 'error', error: msg };
+        if (item.probed && notImage) item.state.status = 'unavailable';
+      }
+    }));
+    if (gen !== this.generation) return;
+    // Probed locals that turned out not to be images are dropped.
+    this.items = this.items.filter(i => !(i.probed && i.state.status === 'unavailable'));
+    this.postState();
+  }
+
+  private itemInfo(r: ResolvedImage, settings: Settings): ItemInfo {
+    const info = r.info;
+    const fmt = info.channels.format;
+    const channels = fmt === 'NV12' || fmt === 'YUY2' ? 3 : info.channels.storedChannels * info.planes;
+    return {
+      width: info.width,
+      height: info.height,
+      channels,
+      elementType: info.elementType,
+      format: displayFormatFor(fmt, channels, settings.defaultChannelOrder),
+      bytes: totalByteLength(info),
+      typeName: r.typeName,
+      source: r.source,
+      range: info.range,
+    };
+  }
+
+  private async scanLocals(backend: DapBackend, ctx: ResolveContext, settings: Settings): Promise<{ expr: string; probed: boolean }[]> {
+    const scopes = await backend.scopes();
+    let picked = scopes.filter(s => !s.expensive && (/local|argument|param|auto/i.test(s.name) || s.presentationHint === 'locals' || s.presentationHint === 'arguments'));
+    if (!picked.length && scopes.length && !scopes[0].expensive) picked = [scopes[0]];
+    const vars = (await Promise.all(picked.map(s => backend.variables(s.variablesReference)))).flat();
+    const out: { expr: string; probed: boolean }[] = [];
+    const seen = new Set<string>();
+    for (const v of vars) {
+      if (out.length >= 64) break;
+      const expr = v.evaluateName || v.name;
+      if (!expr || seen.has(expr)) continue;
+      const t = normalizeTypeName(v.type ?? '');
+      if (!t) continue;
+      const pointee = pointeeType(t);
+      if (isKnownImageType(t, ctx) || (pointee && isKnownImageType(pointee, ctx))) {
+        seen.add(expr);
+        out.push({ expr, probed: false });
+      } else if (settings.localsProbe === 'all' && v.variablesReference > 0 && !pointee && !t.includes('[')
+        && !/^std::|^class std::|lambda|^\(/.test(t) && !PRIMITIVE.test(t)) {
+        seen.add(expr);
+        out.push({ expr, probed: true });
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Pixels
+
+  private async sendImage(webview: vscode.Webview, id: string, generation: number): Promise<void> {
+    if (generation !== this.generation) return; // the webview will re-request for the new generation
+    const item = this.items.find(i => i.id === id);
+    const session = vscode.debug.activeDebugSession;
+    if (!item?.resolved || !session || item.state.status !== 'ok' || !item.state.info) {
+      this.post(webview, { type: 'imageError', id, generation, error: item?.state.error ?? 'not available' });
+      return;
+    }
+    const settings = readSettings();
+    const info = item.resolved.info;
+    const bytes = totalByteLength(info);
+    if (bytes > settings.maxImageSizeMB * 1024 * 1024) {
+      this.post(webview, { type: 'imageError', id, generation, error: `image is ${(bytes / 1048576).toFixed(1)} MB, above imageWatch.maxImageSizeMB (${settings.maxImageSizeMB})` });
+      return;
+    }
+    let entry = this.pixelCache.get(id);
+    if (!entry || entry.generation !== generation) {
+      entry = { generation, promise: this.fetchPixels(session, info, settings) };
+      this.pixelCache.set(id, entry);
+    }
+    try {
+      const { packed, partial } = await entry.promise;
+      if (generation !== this.generation) return;
+      const buf = packed.data.buffer as ArrayBuffer;
+      this.post(webview, { type: 'image', id, generation, info: item.state.info, buffer: buf, partial });
+    } catch (e) {
+      this.pixelCache.delete(id);
+      this.post(webview, { type: 'imageError', id, generation, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private async fetchPixels(session: vscode.DebugSession, info: ImageInfo, settings: Settings): Promise<{ packed: PackedImage; partial: boolean }> {
+    const t0 = Date.now();
+    const chunk = Math.max(4, settings.readChunkKB) * 1024;
+    const planes = await Promise.all(planeLayouts(info).map(p => readMemory(session, p.address, p.byteLength, chunk)));
+    const packed = packImage(info, planes.map(p => p.bytes));
+    const unreadable = planes.reduce((a, p) => a + p.unreadable, 0);
+    this.log.appendLine(`read ${info.width}x${info.height} ${info.elementType}x${packed.channels} (${totalByteLength(info)} bytes) in ${Date.now() - t0} ms${unreadable ? `, ${unreadable} unreadable bytes` : ''}`);
+    return { packed, partial: unreadable > 0 };
+  }
+
+  // ------------------------------------------------------------------------------------------
+
+  /** For tests: current item states. */
+  get itemStates(): ItemState[] { return this.items.map(i => i.state); }
+
+  /** For tests: fetch packed pixels of an item directly. */
+  async pixelsFor(id: string): Promise<PackedImage | undefined> {
+    const item = this.items.find(i => i.id === id);
+    const session = vscode.debug.activeDebugSession;
+    if (!item?.resolved || !session) return undefined;
+    return (await this.fetchPixels(session, item.resolved.info, readSettings())).packed;
+  }
+
+  dispose(): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.disposables.forEach(d => d.dispose());
+  }
+}

@@ -1,0 +1,126 @@
+:root {
+  --iw-canvas-bg: var(--vscode-editor-background, #1e1e1e);
+  --iw-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  --iw-fg: var(--vscode-foreground, #ccc);
+  --iw-muted: var(--vscode-descriptionForeground, #999);
+  --iw-accent: var(--vscode-focusBorder, #007fd4);
+  --iw-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
+  --iw-active: var(--vscode-list-activeSelectionBackground, #094771);
+  --iw-active-fg: var(--vscode-list-activeSelectionForeground, #fff);
+  --iw-error: var(--vscode-errorForeground, #f48771);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--iw-fg);
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background, #1e1e1e));
+  font-family: var(--vscode-font-family, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+}
+
+.app { display: flex; flex-direction: column; height: 100vh; }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--iw-border);
+  flex: none;
+  min-height: 26px;
+  flex-wrap: wrap;
+}
+.toolbar .sep { width: 1px; height: 16px; background: var(--iw-border); margin: 0 4px; }
+.toolbar .link { display: flex; align-items: center; gap: 3px; margin-left: 6px; cursor: pointer; user-select: none; }
+.host-status { margin-left: auto; color: var(--iw-muted); font-size: 0.92em; }
+.app.running .host-status { color: var(--vscode-debugIcon-continueForeground, #89d185); }
+
+.btn {
+  background: transparent;
+  color: var(--iw-fg);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font: inherit;
+  cursor: pointer;
+  line-height: 18px;
+}
+.btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31)); }
+.btn.on { border-color: var(--iw-accent); background: var(--vscode-inputOption-activeBackground, rgba(0, 127, 212, 0.3)); }
+.layout-btn { font-size: 15px; padding: 0 5px; }
+
+select, input[type=text] {
+  background: var(--vscode-dropdown-background, #3c3c3c);
+  color: var(--vscode-dropdown-foreground, #ccc);
+  border: 1px solid var(--vscode-dropdown-border, #3c3c3c);
+  border-radius: 2px;
+  font: inherit;
+  font-size: 0.92em;
+  padding: 1px 3px;
+}
+input[type=text] { background: var(--vscode-input-background, #3c3c3c); color: var(--vscode-input-foreground, #ccc); }
+input[type=text]:focus, select:focus { outline: 1px solid var(--iw-accent); outline-offset: -1px; }
+
+.body { display: flex; flex: 1; min-height: 0; }
+.sidebar { display: flex; flex-direction: column; flex: none; min-width: 0; overflow: hidden; }
+.app.no-sidebar .sidebar, .app.no-sidebar .splitter { display: none; }
+.splitter { width: 4px; cursor: col-resize; flex: none; border-left: 1px solid var(--iw-border); }
+.splitter:hover { background: var(--iw-accent); }
+
+.add-input { margin: 6px; }
+.list { overflow-y: auto; flex: 1; }
+.section {
+  font-size: 0.8em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--iw-muted);
+  padding: 6px 8px 3px;
+}
+.empty { color: var(--iw-muted); font-style: italic; padding: 2px 10px 6px; font-size: 0.92em; }
+
+.item { display: flex; align-items: center; gap: 6px; padding: 3px 6px; cursor: pointer; border-left: 2px solid transparent; }
+.item:hover { background: var(--iw-hover); }
+.item.shown { border-left-color: var(--iw-muted); }
+.item.active { background: var(--iw-active); color: var(--iw-active-fg); border-left-color: var(--iw-accent); }
+.item .meta { flex: 1; min-width: 0; }
+.item .name { font-family: var(--vscode-editor-font-family, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .desc { font-size: 0.85em; color: var(--iw-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item.active .desc { color: inherit; opacity: 0.8; }
+.item .desc.error { color: var(--iw-error); }
+.item .remove { visibility: hidden; padding: 0 4px; }
+.item:hover .remove { visibility: visible; }
+.thumb { width: 40px; height: 40px; object-fit: contain; image-rendering: pixelated; flex: none; background: rgba(128, 128, 128, 0.12); }
+.thumb.placeholder { border: 1px dashed var(--iw-border); box-sizing: border-box; background: transparent; }
+.item.error .thumb.placeholder { border-color: var(--iw-error); }
+.edit-input { width: 100%; box-sizing: border-box; }
+
+.views { flex: 1; display: grid; gap: 2px; min-width: 0; min-height: 0; background: var(--iw-border); }
+.views.layout-1 { grid-template: 1fr / 1fr; }
+.views.layout-2h { grid-template: 1fr / 1fr 1fr; }
+.views.layout-2v { grid-template: 1fr 1fr / 1fr; }
+.views.layout-4 { grid-template: 1fr 1fr / 1fr 1fr; }
+
+.view { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--iw-canvas-bg); outline: 1px solid transparent; outline-offset: -1px; }
+.view.active { outline-color: var(--iw-accent); }
+.view.drop { outline: 2px dashed var(--iw-accent); }
+.view-header { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-bottom: 1px solid var(--iw-border); flex-wrap: wrap; flex: none; }
+.view-title { flex: 1; min-width: 80px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--vscode-editor-font-family, monospace); font-size: 0.92em; }
+.view-controls { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.range-input { width: 56px; }
+.canvas-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.canvas-wrap.dragging { cursor: grabbing; }
+.view-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: crosshair; }
+.view-overlay {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  color: var(--iw-muted); padding: 12px; pointer-events: none; white-space: pre-wrap; word-break: break-word;
+}
+.view-status {
+  display: flex; gap: 8px; padding: 1px 6px; border-top: 1px solid var(--iw-border); flex: none;
+  font-family: var(--vscode-editor-font-family, monospace); font-size: 0.85em; min-height: 17px; white-space: nowrap; overflow: hidden;
+}
+.status-left { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.status-right { color: var(--iw-muted); overflow: hidden; text-overflow: ellipsis; }
