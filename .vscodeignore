@@ -1,8 +1,9 @@
 **
 !dist/extension.js
 !dist/webview.js
-!media/**
+!media/icon.png
+!media/icon.svg
+!media/webview.css
 !docs/*.png
 !package.json
 !README.md
-media/icon-marketplace.svg
