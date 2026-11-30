@@ -20,14 +20,16 @@ function latest(dir: string, prefix: string): string | undefined {
 async function main() {
   const root = path.resolve(__dirname, '../../..');
   const debuggerType = process.argv[2] ?? 'cppvsdbg';
-  const workspace = path.join(root, 'samples', 'demo');
-  if (!fs.existsSync(path.join(workspace, 'build', 'demo.exe'))) {
+  // IW_WORKSPACE: sample folder under samples/ (default demo); IW_SUITE: suite module (default suite).
+  const workspace = path.join(root, 'samples', process.env.IW_WORKSPACE ?? 'demo');
+  const suite = process.env.IW_SUITE ?? 'suite';
+  if (workspace.endsWith('demo') && !fs.existsSync(path.join(workspace, 'build', 'demo.exe'))) {
     execFileSync('cmd', ['/c', path.join(workspace, 'build.cmd')], { stdio: 'inherit' });
   }
 
   const userExt = path.join(os.homedir(), '.vscode', 'extensions');
   const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iw-ext-'));
-  for (const prefix of ['ms-vscode.cpptools-1', 'vadimcn.vscode-lldb-']) {
+  for (const prefix of ['ms-vscode.cpptools-1', 'vadimcn.vscode-lldb-', 'ms-python.python-2', 'ms-python.debugpy-']) {
     const src = latest(userExt, prefix);
     if (src) fs.symlinkSync(src, path.join(extDir, path.basename(src)), 'junction');
     else console.warn(`extension ${prefix}* not found in ${userExt}`);
@@ -50,7 +52,7 @@ async function main() {
     await runTests({
       vscodeExecutablePath: fs.existsSync(installed) ? installed : undefined,
       extensionDevelopmentPath: root,
-      extensionTestsPath: path.join(__dirname, 'suite.js'),
+      extensionTestsPath: path.join(__dirname, `${suite}.js`),
       launchArgs: [
         workspace,
         '--extensions-dir', extDir,
@@ -60,7 +62,10 @@ async function main() {
         '--skip-release-notes',
         '--new-window',
       ],
-      extensionTestsEnv: { IW_DEBUGGER: debuggerType, IW_OUT: outDir, ...(process.env.IW_NATVIS ? { IW_NATVIS: process.env.IW_NATVIS } : {}) },
+      extensionTestsEnv: {
+        IW_DEBUGGER: debuggerType, IW_OUT: outDir,
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('IW_') && k !== 'IW_DEBUGGER' && k !== 'IW_OUT')),
+      },
     });
   } finally {
     fs.rmSync(extDir, { recursive: true, force: true });

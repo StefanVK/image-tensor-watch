@@ -1,21 +1,21 @@
 // Element (channel) types and channel formats, following the Image Watch natvis scheme:
-//   [type]     UINT8 | INT8 | UINT16 | INT16 | INT32 | FLOAT16 | FLOAT32 | FLOAT64  (+ UINT32 here)
+//   [type]     UINT8 | INT8 | UINT16 | INT16 | INT32 | FLOAT16 | FLOAT32 | FLOAT64  (+ UINT32, INT64, BFLOAT16 here)
 //   [channels] a number (1..N) or a format name (RGB, BGR, RGBA, BGRA, RG, UV, YUV, NV12, YUY2)
 
 export type ElementType =
-  | 'UINT8' | 'INT8' | 'UINT16' | 'INT16' | 'UINT32' | 'INT32'
-  | 'FLOAT16' | 'FLOAT32' | 'FLOAT64';
+  | 'UINT8' | 'INT8' | 'UINT16' | 'INT16' | 'UINT32' | 'INT32' | 'INT64'
+  | 'FLOAT16' | 'BFLOAT16' | 'FLOAT32' | 'FLOAT64';
 
 export const ELEMENT_TYPES: readonly ElementType[] = [
-  'UINT8', 'INT8', 'UINT16', 'INT16', 'UINT32', 'INT32', 'FLOAT16', 'FLOAT32', 'FLOAT64',
+  'UINT8', 'INT8', 'UINT16', 'INT16', 'UINT32', 'INT32', 'INT64', 'FLOAT16', 'BFLOAT16', 'FLOAT32', 'FLOAT64',
 ];
 
 export const ELEMENT_SIZE: Record<ElementType, number> = {
-  UINT8: 1, INT8: 1, UINT16: 2, INT16: 2, UINT32: 4, INT32: 4, FLOAT16: 2, FLOAT32: 4, FLOAT64: 8,
+  UINT8: 1, INT8: 1, UINT16: 2, INT16: 2, UINT32: 4, INT32: 4, INT64: 8, FLOAT16: 2, BFLOAT16: 2, FLOAT32: 4, FLOAT64: 8,
 };
 
 export function isFloatType(t: ElementType): boolean {
-  return t === 'FLOAT16' || t === 'FLOAT32' || t === 'FLOAT64';
+  return t === 'FLOAT16' || t === 'BFLOAT16' || t === 'FLOAT32' || t === 'FLOAT64';
 }
 
 /** Natural display range of a type (what Image Watch shows without auto-contrast). */
@@ -27,6 +27,7 @@ export function defaultRange(t: ElementType): [number, number] {
     case 'INT16': return [-32768, 32767];
     case 'UINT32': return [0, 4294967295];
     case 'INT32': return [-2147483648, 2147483647];
+    case 'INT64': return [-9223372036854775808, 9223372036854775807];
     default: return [0, 1];
   }
 }
@@ -41,7 +42,9 @@ const ALIASES: Record<string, ElementType> = {
   INT16: 'INT16', S16: 'INT16', I16: 'INT16', SHORT: 'INT16', 'SHORT INT': 'INT16', 'SIGNED SHORT': 'INT16', INT16_T: 'INT16', CV_16S: 'INT16',
   UINT32: 'UINT32', U32: 'UINT32', UINT: 'UINT32', 'UNSIGNED INT': 'UINT32', UNSIGNED: 'UINT32', UINT32_T: 'UINT32',
   INT32: 'INT32', S32: 'INT32', I32: 'INT32', INT: 'INT32', 'SIGNED INT': 'INT32', SIGNED: 'INT32', INT32_T: 'INT32', CV_32S: 'INT32',
+  INT64: 'INT64', S64: 'INT64', I64: 'INT64', 'LONG LONG': 'INT64', 'LONG LONG INT': 'INT64', INT64_T: 'INT64', __INT64: 'INT64',
   FLOAT16: 'FLOAT16', F16: 'FLOAT16', HALF: 'FLOAT16', CV_16F: 'FLOAT16',
+  BFLOAT16: 'BFLOAT16', BF16: 'BFLOAT16',
   FLOAT32: 'FLOAT32', F32: 'FLOAT32', FLOAT: 'FLOAT32', CV_32F: 'FLOAT32',
   FLOAT64: 'FLOAT64', F64: 'FLOAT64', DOUBLE: 'FLOAT64', CV_64F: 'FLOAT64',
 };

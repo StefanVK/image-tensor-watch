@@ -1,10 +1,12 @@
 import * as vscode from 'vscode';
-import { ImageInfo, PackedImage, packImage, planeLayouts, totalByteLength } from '../core/image';
+import { ImageInfo, PackedImage, packImage, PixelArray, planeLayouts, totalByteLength } from '../core/image';
+import { gatherTensor, PackedTensor, TensorInfo, tensorByteSpan, tensorReadStart } from '../core/tensor';
+import { isTorchTensorType } from '../core/torch';
 import { normalizeTypeName, pointeeType } from '../core/natvis';
 import { isKnownImageType, ResolveContext, ResolveError } from '../core/resolve';
 import { evaluateTree, leaves, ResolvedNode, resolveTree, treeBytes } from '../core/tree';
 import { readSettings, Settings, TypeRegistry } from '../debug/config';
-import { DapBackend, readMemory } from '../debug/dap';
+import { DapBackend, MemoryReadError, readMemory } from '../debug/dap';
 import { LocalEvalBackend } from '../core/localEval';
 import { FromWebview, HostState, ItemInfo, ItemState, Section, ToWebview } from '../protocol';
 import { copyPngToClipboard } from './clipboard';
@@ -34,13 +36,15 @@ export class ImageWatchController implements vscode.Disposable {
   private debugging = false;
   private running = false;
   private readonly hosts = new Set<vscode.Webview>();
-  private readonly pixelCache = new Map<string, { generation: number; promise: Promise<{ packed: PackedImage; partial: boolean }> }>();
+  private readonly pixelCache = new Map<string, { generation: number; promise: Promise<{ data: PixelArray; partial: boolean }> }>();
   private refreshTimer: NodeJS.Timeout | undefined;
   private refreshChain: Promise<void> = Promise.resolve();
   private readonly disposables: vscode.Disposable[] = [];
   private pendingShow: { id: string; newView?: boolean } | undefined;
   /** Locals of the last refresh, to rebuild the item list when watches change. */
   private lastLocals: { expr: string; probed: boolean }[] = [];
+  /** Per debug session data (learned struct layouts), by session id. */
+  private readonly sessionCaches = new Map<string, Map<string, unknown>>();
   /** Cancels memory reads of a superseded generation. */
   private readToken = { cancelled: false };
   /** Counters for tests. */
@@ -74,6 +78,8 @@ export class ImageWatchController implements vscode.Disposable {
               if (m.type === 'request' && (m.command === 'continue' || m.command === 'next' || m.command === 'stepIn' || m.command === 'stepOut' || m.command === 'reverseContinue' || m.command === 'stepBack')) {
                 if (!vscode.debug.activeDebugSession || session.id === vscode.debug.activeDebugSession.id) {
                   controller.running = true;
+                  // Memory reads of the stopped state are useless (and may fail) once it runs.
+                  controller.readToken.cancelled = true;
                   controller.postState();
                 }
               }
@@ -87,7 +93,7 @@ export class ImageWatchController implements vscode.Disposable {
         this.registry.setLaunchConfiguration(s.configuration, s.workspaceFolder);
         this.scheduleRefresh(30);
       }),
-      vscode.debug.onDidTerminateDebugSession(() => this.scheduleRefresh(30)),
+      vscode.debug.onDidTerminateDebugSession(s => { this.sessionCaches.delete(s.id); this.scheduleRefresh(30); }),
       this.registry.onDidChange(() => this.scheduleRefresh(30)),
       vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('imageWatch')) this.scheduleRefresh(30); }),
     );
@@ -301,7 +307,9 @@ export class ImageWatchController implements vscode.Disposable {
     this.stats.refreshes++;
     const tRefresh = Date.now();
     this.pixelCache.clear();
-    const dap = new DapBackend(session, frameId);
+    let sessionCache = this.sessionCaches.get(session.id);
+    if (!sessionCache) this.sessionCaches.set(session.id, sessionCache = new Map());
+    const dap = new DapBackend(session, frameId, sessionCache);
     const backend = new LocalEvalBackend(dap);
     const ctx: ResolveContext = { natvis: this.registry.natvis, userDescriptors: this.registry.descriptors, builtins: settings.builtinTypes };
 
@@ -343,6 +351,17 @@ export class ImageWatchController implements vscode.Disposable {
 
   private itemInfo(r: ResolvedNode): ItemInfo {
     const m = r.meta;
+    if (r.kind === 'tensor') {
+      const t = r.tensor.tensor;
+      return {
+        width: m.width, height: m.height, channels: m.channels, elementType: m.elementType, format: m.format,
+        bytes: treeBytes(r),
+        typeName: r.tensor.typeName,
+        source: r.tensor.source,
+        range: t.dtype === 'bool' ? [0, 1] : undefined,
+        tensor: { shape: [...t.shape], dtype: t.dtype },
+      };
+    }
     const leaf = r.kind === 'image' ? r.image : undefined;
     return {
       width: m.width,
@@ -374,6 +393,7 @@ export class ImageWatchController implements vscode.Disposable {
       if (isKnownImageType(t, ctx) || (pointee && isKnownImageType(pointee, ctx))) {
         seen.add(expr);
         out.push({ expr, probed: false });
+        if (isTorchTensorType(t) || (pointee && isTorchTensorType(pointee))) backend.seed(expr, v);
       } else if (settings.localsProbe === 'all' && v.variablesReference > 0 && !pointee && !t.includes('[')
         && !/^std::|^class std::|lambda|^\(/.test(t) && !PRIMITIVE.test(t)) {
         seen.add(expr);
@@ -406,20 +426,35 @@ export class ImageWatchController implements vscode.Disposable {
     if (!entry || entry.generation !== generation) {
       const tree = item.resolved;
       const token = this.readToken;
-      entry = { generation, promise: evaluateTree(tree, leaf => this.fetchPixels(session, leaf.info, settings, token)) };
+      const promise = tree.kind === 'tensor'
+        ? this.fetchTensor(session, tree.tensor.tensor, settings, token).then(t => ({ data: t.data, partial: t.partial }))
+        : evaluateTree(tree, leaf => this.fetchPixels(session, leaf.info, settings, token)).then(r => ({ data: r.packed.data, partial: r.partial }));
+      entry = { generation, promise };
       this.pixelCache.set(id, entry);
     }
     try {
-      const { packed, partial } = await entry.promise;
+      const { data, partial } = await entry.promise;
       if (generation !== this.generation) return;
-      const buf = packed.data.buffer as ArrayBuffer;
+      const buf = data.buffer as ArrayBuffer;
       this.stats.imagesSent++;
       this.post(webview, { type: 'image', id, generation, info, buffer: buf, partial });
     } catch (e) {
       if (this.pixelCache.get(id) === entry) this.pixelCache.delete(id);
-      if (generation !== this.generation) return;
+      // Reads cancelled because the debuggee continued: the next stop brings a new generation.
+      if (generation !== this.generation || e instanceof MemoryReadError && e.message === 'cancelled') return;
       this.post(webview, { type: 'imageError', id, generation, error: e instanceof Error ? e.message : String(e) });
     }
+  }
+
+  private async fetchTensor(session: vscode.DebugSession, t: TensorInfo, settings: Settings, token?: { cancelled: boolean }): Promise<PackedTensor & { partial: boolean }> {
+    const t0 = Date.now();
+    if (t.source.kind !== 'memory') throw new Error('internal: unsupported tensor source');
+    const chunk = Math.max(4, settings.readChunkKB) * 1024;
+    const span = tensorByteSpan(t);
+    const { bytes, unreadable } = await readMemory(session, tensorReadStart(t as TensorInfo & { source: { kind: 'memory' } }), span, chunk, token);
+    const packed = gatherTensor(t, bytes);
+    this.log.appendLine(`read tensor [${t.shape.join(', ')}] ${t.dtype} (${span} bytes) in ${Date.now() - t0} ms${unreadable ? `, ${unreadable} unreadable bytes` : ''}`);
+    return { ...packed, partial: unreadable > 0 };
   }
 
   private async fetchPixels(session: vscode.DebugSession, info: ImageInfo, settings: Settings, token?: { cancelled: boolean }): Promise<{ packed: PackedImage; partial: boolean }> {
@@ -441,9 +476,17 @@ export class ImageWatchController implements vscode.Disposable {
   async pixelsFor(id: string): Promise<PackedImage | undefined> {
     const item = this.items.find(i => i.id === id);
     const session = vscode.debug.activeDebugSession;
-    if (!item?.resolved || !session) return undefined;
+    if (!item?.resolved || !session || item.resolved.kind === 'tensor') return undefined;
     const settings = readSettings();
     return (await evaluateTree(item.resolved, leaf => this.fetchPixels(session, leaf.info, settings))).packed;
+  }
+
+  /** For tests: fetch a tensor item's data directly. */
+  async tensorFor(id: string): Promise<PackedTensor | undefined> {
+    const item = this.items.find(i => i.id === id);
+    const session = vscode.debug.activeDebugSession;
+    if (item?.resolved?.kind !== 'tensor' || !session) return undefined;
+    return this.fetchTensor(session, item.resolved.tensor.tensor, readSettings());
   }
 
   dispose(): void {

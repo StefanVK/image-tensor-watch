@@ -412,6 +412,14 @@ export class LocalEvalBackend implements DebugBackend {
     return p;
   }
 
+  get sessionCache(): Map<string, unknown> | undefined { return this.inner.sessionCache; }
+  get memoryReferenceIsAddress(): boolean | undefined { return this.inner.memoryReferenceIsAddress; }
+
+  readMemory(address: bigint, length: number): Promise<Uint8Array> {
+    if (!this.inner.readMemory) return Promise.reject(new Error('readMemory is not supported'));
+    return this.inner.readMemory(address, length);
+  }
+
   async evaluate(expr: string): Promise<EvalResult> {
     let ast: Ast | undefined;
     try { ast = parseLocal(expr); } catch { ast = undefined; }

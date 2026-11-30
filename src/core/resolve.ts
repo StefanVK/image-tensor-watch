@@ -15,6 +15,8 @@ import { expandDisplayString, isTruthy, rewriteExpression } from './natvisExpr';
 import {
   ChannelSpec, ELEMENT_SIZE, ElementType, parseAddress, parseChannels, parseElementType, parseLeadingNumber, unquote,
 } from './pixelTypes';
+import { TensorInfo, validateTensorInfo } from './tensor';
+import { isTorchTensorType, resolveTorchTensor } from './torch';
 
 export interface EvalResult {
   value: string;
@@ -36,6 +38,12 @@ export interface DebugBackend {
   /** Evaluates an expression in the current frame; throws with the debugger's message on failure. */
   evaluate(expr: string): Promise<EvalResult>;
   children(variablesReference: number): Promise<ChildVar[]>;
+  /** Reads debuggee memory (optional; used for small metadata such as > 5-d tensor sizes). */
+  readMemory?(address: bigint, length: number): Promise<Uint8Array>;
+  /** Data kept for the whole debug session (e.g. learned struct layouts). */
+  readonly sessionCache?: Map<string, unknown>;
+  /** The evaluate result's memoryReference is the address of the value (pointee for pointers): CodeLLDB. */
+  readonly memoryReferenceIsAddress?: boolean;
 }
 
 export interface ResolveContext {
@@ -57,6 +65,47 @@ export interface ResolvedImage {
 
 export class ResolveError extends Error {
   constructor(message: string, readonly notAnImage = false) { super(message); }
+}
+
+export interface ResolvedTensor {
+  tensor: TensorInfo;
+  typeName: string;
+  source: 'libtorch' | 'python';
+  expr: string;
+}
+
+export type ResolvedLeaf = { kind: 'image'; image: ResolvedImage } | { kind: 'tensor'; tensor: ResolvedTensor };
+
+/** Resolves a watch expression (no @-operators) to an image or an N-d tensor. */
+export async function resolveLeaf(backend: DebugBackend, expression: string, ctx: ResolveContext): Promise<ResolvedLeaf> {
+  const expr = expression.trim();
+  if (ctx.builtins && !parseMemSyntax(expr)) {
+    let typeName = '';
+    let memRef: string | undefined;
+    try {
+      const r = await backend.evaluate(expr);
+      typeName = normalizeTypeName(r.type ?? '');
+      // For references the memoryReference is not reliably the referent's address.
+      memRef = /&\s*$/.test(r.type ?? '') ? undefined : r.memoryReference;
+    } catch { /* resolveImage reports it */ }
+    const pointee = pointeeType(typeName);
+    const tensorType = isTorchTensorType(typeName) ? typeName : pointee && isTorchTensorType(pointee) ? pointee : undefined;
+    // User descriptors for the same type take precedence over the built-in.
+    if (tensorType && !ctx.userDescriptors.some(d => matchDescriptor(d, tensorType))) {
+      const obj = tensorType === typeName ? expr : `*(${expr})`;
+      const addr = backend.memoryReferenceIsAddress && memRef ? parseAddress(memRef) : undefined;
+      let tensor: TensorInfo;
+      try {
+        tensor = await resolveTorchTensor(backend, obj, backend.readMemory?.bind(backend), addr || undefined);
+      } catch (e) {
+        throw new ResolveError(e instanceof Error ? e.message : String(e));
+      }
+      const err = validateTensorInfo(tensor);
+      if (err) throw new ResolveError(err);
+      return { kind: 'tensor', tensor: { tensor, typeName: tensorType, source: 'libtorch', expr: obj } };
+    }
+  }
+  return { kind: 'image', image: await resolveImage(backend, expr, ctx) };
 }
 
 export async function resolveImage(backend: DebugBackend, expression: string, ctx: ResolveContext): Promise<ResolvedImage> {
@@ -154,6 +203,7 @@ export function isKnownImageType(typeName: string, ctx: ResolveContext): boolean
   if (ctx.userDescriptors.some(d => matchDescriptor(d, t))) return true;
   if (findNatvisTypes(ctx.natvis, t).some(m => m.def.isImageWatchType || m.def.items.some(i => i.name === '[width]'))) return true;
   if (ctx.builtins && BUILTIN_DESCRIPTORS.some(d => matchDescriptor(d, t))) return true;
+  if (ctx.builtins && isTorchTensorType(t)) return true;
   return !!parseArrayType(t);
 }
 

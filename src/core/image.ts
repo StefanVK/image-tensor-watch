@@ -70,7 +70,7 @@ export function totalByteLength(info: ImageInfo): number {
   return planeLayouts(info).reduce((a, p) => a + p.byteLength, 0);
 }
 
-/** Interleaved pixel data; FLOAT16 is stored as Float32Array. */
+/** Interleaved pixel data; FLOAT16/BFLOAT16 are stored as Float32Array, INT64 as Float64Array. */
 export type PixelArray =
   | Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | Float32Array | Float64Array;
 
@@ -90,8 +90,8 @@ export function allocPixels(t: ElementType, n: number): PixelArray {
     case 'INT16': return new Int16Array(n);
     case 'UINT32': return new Uint32Array(n);
     case 'INT32': return new Int32Array(n);
-    case 'FLOAT16': case 'FLOAT32': return new Float32Array(n);
-    case 'FLOAT64': return new Float64Array(n);
+    case 'FLOAT16': case 'BFLOAT16': case 'FLOAT32': return new Float32Array(n);
+    case 'INT64': case 'FLOAT64': return new Float64Array(n);
   }
 }
 
@@ -104,8 +104,8 @@ export function pixelView(t: ElementType, buf: ArrayBuffer, byteOffset = 0, leng
     case 'INT16': return new Int16Array(buf, byteOffset, length);
     case 'UINT32': return new Uint32Array(buf, byteOffset, length);
     case 'INT32': return new Int32Array(buf, byteOffset, length);
-    case 'FLOAT16': case 'FLOAT32': return new Float32Array(buf, byteOffset, length);
-    case 'FLOAT64': return new Float64Array(buf, byteOffset, length);
+    case 'FLOAT16': case 'BFLOAT16': case 'FLOAT32': return new Float32Array(buf, byteOffset, length);
+    case 'INT64': case 'FLOAT64': return new Float64Array(buf, byteOffset, length);
   }
 }
 
@@ -118,7 +118,8 @@ export function halfToFloat(h: number): number {
   return s * (1 + f / 1024) * 2 ** (e - 15);
 }
 
-function reader(t: ElementType, dv: DataView): (off: number) => number {
+/** Reads one element at byte offset `off` (little endian) as a JS number. */
+export function reader(t: ElementType, dv: DataView): (off: number) => number {
   switch (t) {
     case 'UINT8': return o => dv.getUint8(o);
     case 'INT8': return o => dv.getInt8(o);
@@ -126,7 +127,12 @@ function reader(t: ElementType, dv: DataView): (off: number) => number {
     case 'INT16': return o => dv.getInt16(o, true);
     case 'UINT32': return o => dv.getUint32(o, true);
     case 'INT32': return o => dv.getInt32(o, true);
+    case 'INT64': return o => dv.getInt32(o + 4, true) * 4294967296 + dv.getUint32(o, true);
     case 'FLOAT16': return o => halfToFloat(dv.getUint16(o, true));
+    case 'BFLOAT16': {
+      const f = new Float32Array(1), u = new Uint32Array(f.buffer);
+      return o => { u[0] = dv.getUint16(o, true) << 16; return f[0]; };
+    }
     case 'FLOAT32': return o => dv.getFloat32(o, true);
     case 'FLOAT64': return o => dv.getFloat64(o, true);
   }
@@ -144,7 +150,8 @@ export function packImage(info: ImageInfo, planeBytes: Uint8Array[]): PackedImag
   const outChannels = fmt === 'NV12' || fmt === 'YUY2' ? 3 : layouts.reduce((a, p) => a + p.channels, 0);
   const out = allocPixels(info.elementType, w * h * outChannels);
 
-  const fastCopy = layouts.length === 1 && fmt !== 'YUY2' && info.elementType !== 'FLOAT16';
+  // Only types stored as-is in the packed array can be copied bytewise.
+  const fastCopy = layouts.length === 1 && fmt !== 'YUY2' && !['FLOAT16', 'BFLOAT16', 'INT64'].includes(info.elementType);
   if (fastCopy) {
     // Copy row by row (handles stride padding and unaligned source buffers).
     const p = layouts[0];

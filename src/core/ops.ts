@@ -44,7 +44,7 @@ export function parseOpCall(expr: string, split: (s: string) => string[]): { nam
   return { name, args };
 }
 
-const isFloat = (t: ElementType) => t === 'FLOAT16' || t === 'FLOAT32' || t === 'FLOAT64';
+const isFloat = (t: ElementType) => t === 'FLOAT16' || t === 'BFLOAT16' || t === 'FLOAT32' || t === 'FLOAT64';
 
 /** Output shape and type of an operator. */
 export function opMeta(name: string, imgs: ImageMeta[], nums: number[]): ImageMeta {
@@ -65,7 +65,7 @@ export function opMeta(name: string, imgs: ImageMeta[], nums: number[]): ImageMe
       return { ...a, elementType: floatOut };
     }
     case 'scale': case 'norm8': case 'norm16':
-      return { ...a, elementType: isFloat(a.elementType) && a.elementType !== 'FLOAT16' ? a.elementType : 'FLOAT32' };
+      return { ...a, elementType: a.elementType === 'FLOAT32' || a.elementType === 'FLOAT64' ? a.elementType : 'FLOAT32' };
     case 'thresh': return { ...a, elementType: 'UINT8' };
   }
   throw new OpError(`unknown operator @${name}`);

@@ -12,7 +12,7 @@ const configs = [];
 if (args.has('--tests')) {
   const unit = readdirSync('test/unit').filter(f => f.endsWith('.test.ts')).map(f => `test/unit/${f}`);
   configs.push({ ...common, entryPoints: unit, outdir: 'out/test/unit', platform: 'node', format: 'cjs' });
-  const e2e = ['test/e2e/run.ts', 'test/e2e/suite.ts'].filter(existsSync);
+  const e2e = readdirSync('test/e2e').filter(f => f.endsWith('.ts')).map(f => `test/e2e/${f}`);
   if (e2e.length) {
     configs.push({ ...common, entryPoints: e2e, outdir: 'out/test/e2e', platform: 'node', format: 'cjs', external: ['vscode', '@vscode/test-electron'] });
   }

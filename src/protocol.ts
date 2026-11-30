@@ -13,6 +13,11 @@ export interface ItemInfo {
   typeName: string;
   source: string;
   range?: [number, number];
+  /**
+   * N-d tensor: the image message carries the whole tensor (contiguous, C order); width/height/channels/
+   * format describe its default 2-D slice.
+   */
+  tensor?: { shape: number[]; dtype: string };
 }
 
 export interface ItemState {
@@ -36,7 +41,7 @@ export type ToWebview =
   | { type: 'state'; state: HostState }
   | {
       type: 'image'; id: string; generation: number; info: ItemInfo;
-      buffer: ArrayBuffer;   // packed interleaved pixels (FLOAT16 as float32)
+      buffer: ArrayBuffer;   // packed interleaved pixels (FLOAT16/BFLOAT16 as float32, INT64 as float64), or a whole tensor
       partial: boolean;      // some bytes were unreadable (zero-filled)
     }
   | { type: 'imageError'; id: string; generation: number; error: string }
