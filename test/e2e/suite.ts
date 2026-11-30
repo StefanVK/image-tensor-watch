@@ -206,6 +206,28 @@ export async function run(): Promise<void> {
     check('menu: all webview/context commands registered', menus.length > 0 && menus.every(m => known.has(m.command)));
   }
 
+  // Copy Image / Copy Visible Values from the webview (focus it like a right-click would).
+  {
+    const hostId = await waitFor('webview host id', () => controller.stats.hostIds[0], 10000).catch(() => undefined);
+    if (!hostId) check('menu: webview host id', false);
+    else {
+      controller.addWatch('rgbArr', true);   // shown in view 0
+      await waitFor('rgbArr image sent', () => controller.stats.imagesSent > 0 && byExpr('rgbArr', 'watch')?.status === 'ok', 20000);
+      await new Promise(r => setTimeout(r, 1500));
+      await vscode.commands.executeCommand('imageWatch.open');   // reveals and focuses the panel, like a right-click
+      await vscode.commands.executeCommand('imageWatch.ctx.copyValues', { hostId, viewIndex: 0 });
+      let clip = '';
+      for (let k = 0; k < 30 && !clip.startsWith('#'); k++) { await new Promise(r => setTimeout(r, 100)); clip = await vscode.env.clipboard.readText(); }
+      const firstRow = clip.split('\n')[1]?.split('\t').map(Number);
+      check('menu: copy visible values', clip.startsWith('# rgbArr channel 0') && !!firstRow && firstRow[0] === 0 && firstRow[1] === 20, clip.slice(0, 120));
+      const n0 = controller.stats.notifications.length;
+      await vscode.commands.executeCommand('imageWatch.ctx.copyImage', { hostId, viewIndex: 0 });
+      const note = await waitFor('copy image result', () => controller.stats.notifications.slice(n0).find(t => /image to the clipboard/.test(t)), 8000).catch(() => 'no result');
+      console.log(`  copy image: ${note}`);
+      check('menu: copy image', /^Copied 12×8 image/.test(note), note);
+    }
+  }
+
   // Dump images for the webview harness.
   if (outDir) {
     const dump: Record<string, unknown>[] = [];

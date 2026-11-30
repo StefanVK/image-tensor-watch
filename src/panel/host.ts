@@ -40,12 +40,12 @@ export class ImageWatchPanel {
   static current: ImageWatchPanel | undefined;
   private readonly disposables: vscode.Disposable[] = [];
 
-  static show(extensionUri: vscode.Uri, controller: ImageWatchController, column?: vscode.ViewColumn): ImageWatchPanel {
+  static show(extensionUri: vscode.Uri, controller: ImageWatchController, column?: vscode.ViewColumn, preserveFocus = true): ImageWatchPanel {
     if (ImageWatchPanel.current) {
-      ImageWatchPanel.current.panel.reveal(column ?? ImageWatchPanel.current.panel.viewColumn, true);
+      ImageWatchPanel.current.panel.reveal(column ?? ImageWatchPanel.current.panel.viewColumn, preserveFocus);
       return ImageWatchPanel.current;
     }
-    const panel = vscode.window.createWebviewPanel('imageWatch', 'Image Watch', { viewColumn: column ?? vscode.ViewColumn.Beside, preserveFocus: true }, {
+    const panel = vscode.window.createWebviewPanel('imageWatch', 'Image Watch', { viewColumn: column ?? vscode.ViewColumn.Beside, preserveFocus }, {
       ...webviewOptions(extensionUri),
       retainContextWhenHidden: true,
     });

@@ -90,7 +90,7 @@ setTimeout(() => {
     const wrap = c.closest('[data-vscode-context]');
     const ctx = JSON.parse(wrap.dataset.vscodeContext);
     const rowCtx = JSON.parse(document.querySelector('.item[data-vscode-context]').dataset.vscodeContext);
-    for (const command of ['copyPixel', 'copyPixelWithPos', 'savePng']) {
+    for (const command of ['copyPixel', 'copyPixelWithPos', 'savePng', 'copyValues', 'copyImage']) {
       window.postMessage({ type: 'contextCommand', command, hostId: ctx.hostId, viewIndex: ctx.viewIndex }, '*');
     }
     window.postMessage({ type: 'contextCommand', command: 'copyPixel', hostId: 'other-webview', viewIndex: 0 }, '*');
@@ -99,7 +99,7 @@ setTimeout(() => {
       pre.id = 'menu-result';
       pre.textContent = JSON.stringify({ ctx, rowCtx, posted: window.__posted.filter(m => m.type !== 'ready') });
       document.body.append(pre);
-    }, 300);
+    }, 4000);
   }, 200);
 }, 400);`;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${theme}\n${css}</style></head>

@@ -46,7 +46,8 @@ export type ToWebview =
   | { type: 'contextCommand'; command: string; hostId: string; viewIndex: number };
 
 export type FromWebview =
-  | { type: 'ready' }
+  | { type: 'ready'; hostId?: string }
+  | { type: 'notify'; level: 'info' | 'warning'; text: string }
   | { type: 'addWatch'; expr: string }
   | { type: 'editWatch'; id: string; expr: string }
   | { type: 'removeWatch'; id: string }

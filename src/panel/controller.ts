@@ -43,7 +43,7 @@ export class ImageWatchController implements vscode.Disposable {
   /** Cancels memory reads of a superseded generation. */
   private readToken = { cancelled: false };
   /** Counters for tests. */
-  readonly stats = { ready: 0, imagesSent: 0, refreshes: 0, lastRefreshMs: 0, lastLocalsMs: 0 };
+  readonly stats = { ready: 0, imagesSent: 0, refreshes: 0, lastRefreshMs: 0, lastLocalsMs: 0, hostIds: [] as string[], notifications: [] as string[] };
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -130,6 +130,7 @@ export class ImageWatchController implements vscode.Disposable {
   private async onMessage(webview: vscode.Webview, m: FromWebview): Promise<void> {
     switch (m.type) {
       case 'ready':
+        if (m.hostId) this.stats.hostIds.push(m.hostId);
         this.stats.ready++;
         this.postState(webview);
         if (this.pendingShow) { this.post(webview, { type: 'show', ...this.pendingShow }); this.pendingShow = undefined; }
@@ -144,6 +145,11 @@ export class ImageWatchController implements vscode.Disposable {
       case 'refresh': this.scheduleRefresh(0); break;
       case 'requestImage': await this.sendImage(webview, m.id, m.generation); break;
       case 'copy': await vscode.env.clipboard.writeText(m.text); break;
+      case 'notify':
+        this.stats.notifications.push(m.text);
+        if (m.level === 'warning') void vscode.window.showWarningMessage(m.text);
+        else vscode.window.setStatusBarMessage(`Image Watch: ${m.text}`, 4000);
+        break;
       case 'log': this.log.appendLine(`[webview] ${m.text}`); break;
       case 'savePng': {
         const folder = vscode.workspace.workspaceFolders?.[0]?.uri;

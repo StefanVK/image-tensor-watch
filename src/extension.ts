@@ -44,7 +44,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<ImageW
     vscode.window.registerWebviewPanelSerializer('imageWatch', {
       async deserializeWebviewPanel(panel) { ImageWatchPanel.revive(panel, context.extensionUri, controller); },
     }),
-    vscode.commands.registerCommand('imageWatch.open', () => ImageWatchPanel.show(context.extensionUri, controller)),
+    vscode.commands.registerCommand('imageWatch.open', () => ImageWatchPanel.show(context.extensionUri, controller, undefined, false)),
     vscode.commands.registerCommand('imageWatch.addWatch', async (arg?: unknown) => {
       const expr = expressionFromArg(arg) ?? await vscode.window.showInputBox({
         prompt: 'Expression to watch as an image',
@@ -70,7 +70,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<ImageW
 
   // Webview context menu ("webview/context"): VS Code passes the element's data-vscode-context.
   interface MenuContext { hostId?: string; viewIndex?: number; itemId?: string; expr?: string }
-  for (const command of ['copyPixel', 'copyPixelWithPos', 'fit', 'zoom1', 'savePng']) {
+  for (const command of ['copyPixel', 'copyPixelWithPos', 'copyImage', 'copyValues', 'fit', 'zoom1', 'savePng']) {
     context.subscriptions.push(vscode.commands.registerCommand(`imageWatch.ctx.${command}`, (ctx?: MenuContext) => {
       if (ctx?.hostId === undefined || ctx.viewIndex === undefined) return;
       controller.broadcast({ type: 'contextCommand', command, hostId: ctx.hostId, viewIndex: ctx.viewIndex });

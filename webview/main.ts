@@ -120,7 +120,7 @@ class App implements ViewHost {
     this.applySidebar();
     this.setActiveView(Math.min(this.active, VIEW_COUNT[this.layout] - 1));
     this.renderList();
-    this.post({ type: 'ready' });
+    this.post({ type: 'ready', hostId: this.hostId });
   }
 
   private post(m: FromWebview): void { vscode.postMessage(m); }
@@ -302,6 +302,7 @@ class App implements ViewHost {
   onOptionsChange(): void { this.persist(); }
   onDropItem(v: ImageView, id: string): void { this.assign(v, id); }
   onCopy(text: string): void { this.post({ type: 'copy', text }); }
+  onNotify(level: 'info' | 'warning', text: string): void { this.post({ type: 'notify', level, text }); }
   labelFor(id: string): string { return this.item(id)?.expr ?? this.knownExprs.get(id) ?? id.replace(/^l:/, ''); }
 
   onSave(v: ImageView): void {
