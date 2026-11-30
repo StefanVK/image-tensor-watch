@@ -4,7 +4,6 @@
   "description": "Watch window for in-memory images while debugging native code: natvis-driven custom types, linked viewports, pixel values when zoomed in.",
   "version": "0.1.0",
   "publisher": "local",
-  "license": "MIT",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -12,7 +11,13 @@
     "Debuggers",
     "Visualization"
   ],
-  "keywords": ["image", "debug", "natvis", "opencv", "image watch"],
+  "keywords": [
+    "image",
+    "debug",
+    "natvis",
+    "opencv",
+    "image watch"
+  ],
   "main": "./dist/extension.js",
   "activationEvents": [
     "onDebug",
@@ -20,42 +25,111 @@
   ],
   "contributes": {
     "commands": [
-      { "command": "imageWatch.open", "title": "Open Image Watch", "category": "Image Watch", "icon": "$(file-media)" },
-      { "command": "imageWatch.addWatch", "title": "Add Image Watch Expression...", "category": "Image Watch", "icon": "$(add)" },
-      { "command": "imageWatch.addVariable", "title": "Add to Image Watch", "category": "Image Watch" },
-      { "command": "imageWatch.addSelection", "title": "Add to Image Watch", "category": "Image Watch" },
-      { "command": "imageWatch.refresh", "title": "Refresh", "category": "Image Watch", "icon": "$(refresh)" },
-      { "command": "imageWatch.clearWatch", "title": "Clear Watch List", "category": "Image Watch", "icon": "$(clear-all)" },
-      { "command": "imageWatch.reloadTypes", "title": "Reload natvis / Type Descriptors", "category": "Image Watch" }
+      {
+        "command": "imageWatch.open",
+        "title": "Open Image Watch",
+        "category": "Image Watch",
+        "icon": "$(file-media)"
+      },
+      {
+        "command": "imageWatch.addWatch",
+        "title": "Add Image Watch Expression...",
+        "category": "Image Watch",
+        "icon": "$(add)"
+      },
+      {
+        "command": "imageWatch.addVariable",
+        "title": "Add to Image Watch",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.addSelection",
+        "title": "Add to Image Watch",
+        "category": "Image Watch"
+      },
+      {
+        "command": "imageWatch.refresh",
+        "title": "Refresh",
+        "category": "Image Watch",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "imageWatch.clearWatch",
+        "title": "Clear Watch List",
+        "category": "Image Watch",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "imageWatch.reloadTypes",
+        "title": "Reload natvis / Type Descriptors",
+        "category": "Image Watch"
+      }
     ],
     "menus": {
       "debug/variables/context": [
-        { "command": "imageWatch.addVariable", "group": "z_imagewatch" }
+        {
+          "command": "imageWatch.addVariable",
+          "group": "z_imagewatch"
+        }
       ],
       "debug/watch/context": [
-        { "command": "imageWatch.addVariable", "group": "z_imagewatch" }
+        {
+          "command": "imageWatch.addVariable",
+          "group": "z_imagewatch"
+        }
       ],
       "editor/context": [
-        { "command": "imageWatch.addSelection", "when": "inDebugMode", "group": "debug" }
+        {
+          "command": "imageWatch.addSelection",
+          "when": "inDebugMode",
+          "group": "debug"
+        }
       ],
       "commandPalette": [
-        { "command": "imageWatch.addVariable", "when": "false" },
-        { "command": "imageWatch.addSelection", "when": "inDebugMode && editorTextFocus" }
+        {
+          "command": "imageWatch.addVariable",
+          "when": "false"
+        },
+        {
+          "command": "imageWatch.addSelection",
+          "when": "inDebugMode && editorTextFocus"
+        }
       ],
       "view/title": [
-        { "command": "imageWatch.addWatch", "when": "view == imageWatch.view", "group": "navigation@1" },
-        { "command": "imageWatch.refresh", "when": "view == imageWatch.view", "group": "navigation@2" },
-        { "command": "imageWatch.open", "when": "view == imageWatch.view", "group": "navigation@3" }
+        {
+          "command": "imageWatch.addWatch",
+          "when": "view == imageWatch.view",
+          "group": "navigation@1"
+        },
+        {
+          "command": "imageWatch.refresh",
+          "when": "view == imageWatch.view",
+          "group": "navigation@2"
+        },
+        {
+          "command": "imageWatch.open",
+          "when": "view == imageWatch.view",
+          "group": "navigation@3"
+        }
       ]
     },
     "viewsContainers": {
       "panel": [
-        { "id": "imageWatchPanel", "title": "Image Watch", "icon": "$(file-media)" }
+        {
+          "id": "imageWatchPanel",
+          "title": "Image Watch",
+          "icon": "$(file-media)"
+        }
       ]
     },
     "views": {
       "imageWatchPanel": [
-        { "type": "webview", "id": "imageWatch.view", "name": "Image Watch", "icon": "$(file-media)" }
+        {
+          "type": "webview",
+          "id": "imageWatch.view",
+          "name": "Image Watch",
+          "icon": "$(file-media)"
+        }
       ]
     },
     "configuration": {
@@ -63,7 +137,9 @@
       "properties": {
         "imageWatch.natvisFiles": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "markdownDescription": "Additional `.natvis` files (absolute, workspace-relative or globs) declaring image types with the Image Watch scheme (`[type]`, `[channels]`, `[width]`, `[height]`, `[data]`, `[stride]`, optional `[planes]`, `[range]`). The debug configuration's `visualizerFile` is always included."
         },
@@ -78,20 +154,68 @@
           "markdownDescription": "Image type descriptors (debugger independent). Expressions use natvis semantics: bare names are members, `this` is a pointer to the object, `$T1`.. are template arguments. Also read from `.vscode/imagewatch.json` (`{ \"types\": [...] }`).",
           "items": {
             "type": "object",
-            "required": ["name", "width", "height", "data"],
+            "required": [
+              "name",
+              "width",
+              "height",
+              "data"
+            ],
             "properties": {
-              "name": { "type": ["string", "array"], "description": "Type name pattern(s), natvis syntax, e.g. \"MyImage<*>\"." },
-              "type": { "type": "string", "description": "Element type literal (UINT8, INT8, UINT16, INT16, UINT32, INT32, FLOAT16, FLOAT32, FLOAT64, float, $T1, ...) or an expression yielding a name or an OpenCV depth code." },
-              "channels": { "type": ["string", "number"], "description": "Channels: a number, a format name (RGB, BGR, RGBA, BGRA, RG, UV, YUV, NV12, YUY2) or an expression. Default 1." },
-              "width": { "type": "string" },
-              "height": { "type": "string" },
-              "stride": { "type": "string", "description": "Row stride expression. Default: width * channels * element size." },
-              "strideUnit": { "enum": ["bytes", "elements", "pixels"], "default": "bytes" },
-              "data": { "type": "string", "description": "Pointer to the first pixel; multiple planes separated by ';'." },
-              "planes": { "type": "string" },
-              "range": { "type": "string", "description": "Display range \"lo;hi\"." },
-              "condition": { "type": "string", "description": "Descriptor applies only when this expression is true." },
-              "typeMap": { "type": "object", "description": "Maps raw type values to element type names, e.g. {\"32\": \"FLOAT32\"}." }
+              "name": {
+                "type": [
+                  "string",
+                  "array"
+                ],
+                "description": "Type name pattern(s), natvis syntax, e.g. \"MyImage<*>\"."
+              },
+              "type": {
+                "type": "string",
+                "description": "Element type literal (UINT8, INT8, UINT16, INT16, UINT32, INT32, FLOAT16, FLOAT32, FLOAT64, float, $T1, ...) or an expression yielding a name or an OpenCV depth code."
+              },
+              "channels": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Channels: a number, a format name (RGB, BGR, RGBA, BGRA, RG, UV, YUV, NV12, YUY2) or an expression. Default 1."
+              },
+              "width": {
+                "type": "string"
+              },
+              "height": {
+                "type": "string"
+              },
+              "stride": {
+                "type": "string",
+                "description": "Row stride expression. Default: width * channels * element size."
+              },
+              "strideUnit": {
+                "enum": [
+                  "bytes",
+                  "elements",
+                  "pixels"
+                ],
+                "default": "bytes"
+              },
+              "data": {
+                "type": "string",
+                "description": "Pointer to the first pixel; multiple planes separated by ';'."
+              },
+              "planes": {
+                "type": "string"
+              },
+              "range": {
+                "type": "string",
+                "description": "Display range \"lo;hi\"."
+              },
+              "condition": {
+                "type": "string",
+                "description": "Descriptor applies only when this expression is true."
+              },
+              "typeMap": {
+                "type": "object",
+                "description": "Maps raw type values to element type names, e.g. {\"32\": \"FLOAT32\"}."
+              }
             }
           }
         },
@@ -106,7 +230,10 @@
           "description": "List images among the locals of the current stack frame."
         },
         "imageWatch.locals.probe": {
-          "enum": ["known", "all"],
+          "enum": [
+            "known",
+            "all"
+          ],
           "default": "all",
           "markdownEnumDescriptions": [
             "Only locals whose type matches a loaded natvis file, a descriptor or a built-in type.",
@@ -119,7 +246,10 @@
           "description": "Largest image (in MB of debuggee memory) that is read."
         },
         "imageWatch.defaultChannelOrder": {
-          "enum": ["BGR", "RGB"],
+          "enum": [
+            "BGR",
+            "RGB"
+          ],
           "default": "BGR",
           "description": "Channel order for images whose [channels] is a plain number (3 or 4). Image Watch and OpenCV use BGR."
         },
@@ -138,14 +268,17 @@
     "test": "node build.mjs --tests && node --test out/test/unit/",
     "test:e2e": "node build.mjs && node build.mjs --tests && node out/test/e2e/run.js",
     "vscode:prepublish": "node build.mjs --production",
-    "package": "vsce package --no-dependencies"
+    "package": "vsce package --no-dependencies --skip-license --no-rewrite-relative-links --allow-missing-repository"
   },
   "devDependencies": {
     "@types/node": "^18.19.64",
     "@types/vscode": "^1.90.0",
     "@vscode/test-electron": "^2.4.1",
-    "@vscode/vsce": "^3.2.1",
+    "@vscode/vsce": "^2.24.0",
     "esbuild": "^0.24.0",
     "typescript": "^5.6.3"
+  },
+  "overrides": {
+    "cheerio": "1.0.0-rc.12"
   }
 }
