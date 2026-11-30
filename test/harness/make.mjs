@@ -75,6 +75,17 @@ if (torchDump) {
         { wheel: 'canvas', view: 0, deltaY: 400, times: 1 }, { snap: 'tile scroll' },
         { tap: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'tile selected' },
         { click: 'button[title^="Show all slices"]', view: 0 }, { key: 'Escape', view: 0 }, { snap: 'tiles esc' },
+        { clickItem: 'depth' }, { snap: 'switched to an image' },
+      ],
+    },
+    // Tiles along dim 1 of nchw: the dim-0 slider only changes the fixed index.
+    'tile-nchw-actions': {
+      layout: '1', linked: true,
+      views: [{ itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [0, 2, 0, 0], active: 1, channelsLast: false, tiles: true } }],
+      actions: [
+        { snap: 'tiles along dim 1' },
+        { wheel: 'dim0', view: 0, deltaY: 100, times: 1 }, { snap: 'wheel over dim 0' },
+        { hover: { view: 0, x: 0.3, y: 0.3 } }, { snap: 'hover tile' },
       ],
     },
     // Wheel / key / slider interaction, checked by test/harness/tensor-check.mjs.
@@ -148,6 +159,7 @@ setTimeout(async () => {
         active: [...x.querySelectorAll('.dim.active')].map(d => d.dataset.axis).join(','),
         status: x.querySelector('.status-left').textContent,
         tiles: x.querySelector('.canvas-wrap').classList.contains('tiles'),
+        rangeMode: x.querySelector('.view-controls select').value,
         right: x.querySelector('.status-right').textContent,
       })) });
     } else if (a.wheel) {
@@ -170,6 +182,8 @@ setTimeout(async () => {
       c.dispatchEvent(new PointerEvent('pointermove', o));
       c.dispatchEvent(new PointerEvent('pointerdown', o));
       c.dispatchEvent(new PointerEvent('pointerup', o));
+    } else if (a.clickItem) {
+      document.querySelector('.item .name[title="' + a.clickItem + '"]').closest('.item').click();
     } else if (a.click) {
       v.querySelector(a.click).click();
     }

@@ -40,6 +40,8 @@ export interface ViewOptions {
   customRange?: [number, number];
   channel: number;
   colormap: ColormapName;
+  /** Auto range was switched on because a tensor was shown (not chosen by the user). */
+  autoForTensor?: boolean;
 }
 
 /** Which 2-D slice of a tensor a view shows. */
@@ -53,12 +55,17 @@ export interface SliceState {
   channelsLast: boolean;
   /** Tile view: all slices along the active axis. */
   tiles?: boolean;
+  /** Tensor defaults (auto range) were applied for this item. */
+  defaultsApplied?: boolean;
 }
 
 /** Tile view geometry in CSS pixels. */
 interface TileLayout { n: number; tw: number; th: number; cols: number; rows: number; pitchX: number; pitchY: number; x0: number; contentH: number; scale: number }
 const TILE_GAP = 6;
 const TILE_MIN_PX = 48;
+/** Tile bitmaps kept, and elements rendered into new tiles per animation frame. */
+const TILE_CACHE_MAX = 512;
+const TILE_FRAME_PX = 4_000_000;
 
 export const DEFAULT_OPTIONS: ViewOptions = { rangeMode: 'type', channel: -1, colormap: 'gray' };
 
@@ -133,12 +140,11 @@ export class ImageView {
   /** Tile view scroll offset (CSS px) and tile scale (screen px per element; 0 = fit). */
   private tileView = { scroll: 0, scale: 0 };
   private tileCache: { key: string; bitmaps: Map<number, HTMLCanvasElement> } | undefined;
+  private tileLayoutCache: { key: string; layout: TileLayout } | undefined;
   /** Hovered tile and element in it. */
   private tileHover: { k: number; x: number; y: number } | undefined;
   /** Pointer-down position in tile mode (click vs. drag). */
   private press: { x: number; y: number; scroll: number; moved: boolean } | undefined;
-  /** Item whose tensor defaults (auto range) were applied. */
-  private tensorDefaultsFor: string | undefined;
 
   constructor(private readonly host: ViewHost, readonly index: number) {
     this.canvas = el('canvas', { class: 'view-canvas', tabindex: '0' });
@@ -148,6 +154,7 @@ export class ImageView {
 
     this.rangeSel = select([['type', 'Type range'], ['auto', 'Auto (min/max)'], ['custom', 'Custom']], 'type', v => {
       this.opts.rangeMode = v as RangeMode;
+      this.opts.autoForTensor = false;
       if (v === 'custom' && !this.opts.customRange) {
         this.opts.customRange = this.image ? this.currentRange() : [0, 1];
       }
@@ -173,8 +180,8 @@ export class ImageView {
     this.tileBtn = button('Tiles', 'Show all slices along the active dimension (click one to select it)', () => this.setTiles(!this.slice.tiles));
     const controls = el('div', { class: 'view-controls' },
       this.rangeSel, this.rangeLo, this.rangeHi, this.channelSel, this.cmapSel, this.tileBtn,
-      button('Fit', 'Zoom to fit (F)', () => this.fit(true)),
-      button('1:1', '1:1 (1)', () => this.zoomTo(1)),
+      button('Fit', 'Zoom to fit (F)', () => this.fitOrTiles()),
+      button('1:1', '1:1 (1)', () => this.oneToOne()),
       button('PNG', 'Save as PNG', () => this.host.onSave(this)),
     );
     const header = el('div', { class: 'view-header' }, this.title, controls);
@@ -205,7 +212,11 @@ export class ImageView {
     const prev = this.image ? this.currentFrame() : undefined;
     const changedItem = id !== this.itemId;
     this.itemId = id;
-    if (changedItem) { this.tensorDefaultsFor = undefined; this.slice = { shape: [], index: [], active: -1, channelsLast: false }; }
+    if (changedItem) {
+      this.slice = { shape: [], index: [], active: -1, channelsLast: false };
+      // The auto range a tensor switched on does not carry over to the next item.
+      if (this.opts.autoForTensor) { this.opts.rangeMode = 'type'; this.opts.autoForTensor = false; }
+    }
     this.setImage(image);
     if (changedItem && !keepViewport) {
       const cur = this.image ? this.currentFrame() : undefined;
@@ -231,23 +242,32 @@ export class ImageView {
   /** First tensor image of an item: whole-tensor auto range; slice state kept unless the shape changed. */
   private applyTensorDefaults(image: LoadedImage): void {
     const shape = image.tensor!.shape;
-    if (this.tensorDefaultsFor !== image.id) {
-      this.tensorDefaultsFor = image.id;
-      if (this.opts.rangeMode === 'type' && image.info.tensor?.dtype !== 'bool') this.opts.rangeMode = 'auto';
+    if (!this.slice.defaultsApplied) {
+      this.slice.defaultsApplied = true;
+      if (this.opts.rangeMode === 'type' && image.info.tensor?.dtype !== 'bool') { this.opts.rangeMode = 'auto'; this.opts.autoForTensor = true; }
     }
-    if (JSON.stringify(this.slice.shape) !== JSON.stringify(shape)) {
-      const keepIndex = this.slice.shape.length === shape.length;
-      const channelsLast = keepIndex ? this.slice.channelsLast && canChannelsLast(shape) : defaultChannelsLast(shape);
+    const prev = this.slice;
+    if (JSON.stringify(prev.shape) !== JSON.stringify(shape)) {
+      const keepIndex = prev.shape.length === shape.length;
+      // Keep "channels last" only while the last dimension stays the same.
+      const sameLast = keepIndex && shape.length > 0 && prev.shape[shape.length - 1] === shape[shape.length - 1];
+      const channelsLast = sameLast ? prev.channelsLast && canChannelsLast(shape) : defaultChannelsLast(shape);
       const g = sliceGeometry(shape, channelsLast);
-      const index = shape.map((n, d) => (keepIndex ? Math.min(this.slice.index[d] ?? 0, n - 1) : 0));
-      const active = g.indexAxes.includes(this.slice.active) && keepIndex ? this.slice.active : g.indexAxes.length ? g.indexAxes[g.indexAxes.length - 1] : -1;
-      this.slice = { shape: [...shape], index, active, channelsLast };
+      const index = shape.map((n, d) => (keepIndex ? Math.min(prev.index[d] ?? 0, n - 1) : 0));
+      const active = g.indexAxes.includes(prev.active) && keepIndex ? prev.active : g.indexAxes.length ? g.indexAxes[g.indexAxes.length - 1] : -1;
+      this.slice = { shape: [...shape], index, active, channelsLast, tiles: prev.tiles, defaultsApplied: prev.defaultsApplied };
+      if (prev.shape.length) {
+        // The same item changed shape (e.g. reassigned): refit and remember the new state.
+        this.needsFit = true;
+        this.tileView = { scroll: 0, scale: 0 };
+        this.host.onOptionsChange(this);
+      }
     }
   }
 
   /** Restores persisted slice state (applied when a tensor of the same shape arrives). */
   setSlice(s: SliceState): void {
-    this.slice = { shape: [...s.shape], index: [...s.index], active: s.active, channelsLast: s.channelsLast, tiles: !!s.tiles };
+    this.slice = { shape: [...s.shape], index: [...s.index], active: s.active, channelsLast: s.channelsLast, tiles: !!s.tiles, defaultsApplied: !!s.defaultsApplied };
     this.frameCache = undefined;
     this.bitmap = undefined;
     this.syncControls();
@@ -333,6 +353,8 @@ export class ImageView {
     const n = this.slice.shape[this.slice.active];
     const { w: W, h: H } = this.size();
     if (W === 0 || H === 0) return undefined;
+    const lkey = `${W}|${H}|${n}|${fp.width}|${fp.height}|${this.tileView.scale}`;
+    if (this.tileLayoutCache?.key === lkey) return this.tileLayoutCache.layout;
     let scale = this.tileView.scale;
     if (!scale) {
       // Largest scale at which all tiles fit, but tiles at least TILE_MIN_PX (then scroll).
@@ -349,7 +371,9 @@ export class ImageView {
     const rows = Math.ceil(n / cols);
     const pitchX = tw + TILE_GAP, pitchY = th + TILE_GAP;
     const x0 = Math.max(TILE_GAP, (W - cols * pitchX + TILE_GAP) / 2);
-    return { n, tw, th, cols, rows, pitchX, pitchY, x0, contentH: rows * pitchY + TILE_GAP, scale };
+    const layout = { n, tw, th, cols, rows, pitchX, pitchY, x0, contentH: rows * pitchY + TILE_GAP, scale };
+    this.tileLayoutCache = { key: lkey, layout };
+    return layout;
   }
 
   private clampTileScroll(L: TileLayout): void {
@@ -385,22 +409,29 @@ export class ImageView {
     return index;
   }
 
-  /** Rendered bitmap of tile k (cached until data, options or the fixed indices change). */
-  private tileBitmap(k: number): HTMLCanvasElement {
+  /**
+   * Rendered bitmap of tile k, subsampled by `step` (nearest) when tiles are drawn smaller than 1:1.
+   * Cached (bounded) until data, options or the fixed indices change; undefined when not cached and
+   * `budget.px` (elements this frame may still render) is used up.
+   */
+  private tileBitmap(k: number, step: number, budget: { px: number }): HTMLCanvasElement | undefined {
     const img = this.image!;
     const s = this.slice;
     const fixed = s.index.map((v, d) => (d === s.active ? '*' : v)).join(',');
-    const key = `${img.id}|${img.generation}|${JSON.stringify(this.opts)}|${s.channelsLast}|${s.active}|${fixed}`;
+    const key = `${img.id}|${img.generation}|${JSON.stringify(this.opts)}|${s.channelsLast}|${s.active}|${fixed}|${step}`;
     if (this.tileCache?.key !== key) this.tileCache = { key, bitmaps: new Map() };
-    let cv = this.tileCache.bitmaps.get(k);
-    if (!cv) {
-      const fr = this.frameAt(this.tileIndex(k));
-      const { width: w, height: h } = fr.packed;
-      const rgba = renderRgba(fr.packed, this.currentRange(), { ...this.opts, format: fr.format, imageRange: img.info.range });
-      cv = el('canvas', { width: String(w), height: String(h) });
-      cv.getContext('2d')!.putImageData(new ImageData(rgba, w, h), 0, 0);
-      this.tileCache.bitmaps.set(k, cv);
-    }
+    const cache = this.tileCache.bitmaps;
+    let cv = cache.get(k);
+    if (cv) { cache.delete(k); cache.set(k, cv); return cv; } // most recently used last
+    if (budget.px <= 0) return undefined;
+    const fr = this.frameAt(this.tileIndex(k));
+    const p = step > 1 ? subsample(fr.packed, step) : fr.packed;
+    budget.px -= p.width * p.height;
+    const rgba = renderRgba(p, this.currentRange(), { ...this.opts, format: fr.format, imageRange: img.info.range });
+    cv = el('canvas', { width: String(p.width), height: String(p.height) });
+    cv.getContext('2d')!.putImageData(new ImageData(rgba, p.width, p.height), 0, 0);
+    cache.set(k, cv);
+    if (cache.size > TILE_CACHE_MAX) cache.delete(cache.keys().next().value as number);
     return cv;
   }
 
@@ -417,6 +448,10 @@ export class ImageView {
     ctx.font = `11px ${this.fontFamily}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
+    // Tiles drawn smaller than 1:1 are rendered subsampled; at most TILE_FRAME_PX new elements per frame.
+    const step = L.scale < 1 ? Math.max(1, Math.floor(1 / L.scale)) : 1;
+    const budget = { px: TILE_FRAME_PX };
+    let pending = false;
     const firstRow = Math.max(0, Math.floor((this.tileView.scroll - TILE_GAP) / L.pitchY));
     const lastRow = Math.min(L.rows - 1, Math.floor((this.tileView.scroll + H) / L.pitchY));
     for (let row = firstRow; row <= lastRow; row++) {
@@ -424,7 +459,9 @@ export class ImageView {
         const k = row * L.cols + col;
         if (k >= L.n) break;
         const x = L.x0 + col * L.pitchX, y = TILE_GAP + row * L.pitchY - this.tileView.scroll;
-        ctx.drawImage(this.tileBitmap(k), x, y, L.tw, L.th);
+        const bm = this.tileBitmap(k, step, budget);
+        if (bm) ctx.drawImage(bm, x, y, L.tw, L.th);
+        else pending = true;
         const hot = this.tileHover?.k === k;
         ctx.lineWidth = k === sel || hot ? 2 : 1;
         ctx.strokeStyle = k === sel ? getComputedStyle(this.el).getPropertyValue('--iw-accent').trim() || '#007fd4' : hot ? '#ffcc00' : 'rgba(128,128,128,0.6)';
@@ -437,6 +474,7 @@ export class ImageView {
         ctx.fillText(label, x + 3, y + 1.5);
       }
     }
+    if (pending) this.requestDraw(); // render the rest in the next frames
     // Scroll bar.
     if (L.contentH > H) {
       const bh = Math.max(20, (H * H) / L.contentH);
@@ -458,6 +496,15 @@ export class ImageView {
 
   private selectedAt = 0;
   private justSelectedTile(): boolean { return performance.now() - this.selectedAt < 600; }
+
+  /** Fit: the image, or in the tile view the tile size. */
+  private fitOrTiles(): void {
+    if (this.tilesOn()) { this.tileView.scale = 0; this.requestDraw(); } else this.fit(true);
+  }
+
+  private oneToOne(): void {
+    if (this.tilesOn()) { this.tileView.scale = 1; this.requestDraw(); } else this.zoomTo(1);
+  }
 
   /** Selects tile k's slice and returns to the single view. */
   private selectTile(k: number): void {
@@ -530,16 +577,17 @@ export class ImageView {
       const parts: HTMLElement[] = [];
       for (const d of g.indexAxes) {
         const range = el('input', { type: 'range', min: '0', max: String(t.shape[d] - 1), step: '1', class: 'dim-slider' });
-        range.addEventListener('input', () => { this.setActiveAxis(d); this.setAxisIndex(d, Number(range.value)); });
+        range.addEventListener('input', () => { if (!this.slice.tiles) this.setActiveAxis(d); this.setAxisIndex(d, Number(range.value)); });
         const label = el('span', { class: 'dim-label' }, `dim ${d}`);
         const value = el('span', { class: 'dim-value' });
-        const dim = el('span', { class: 'dim', title: `Dimension ${d} (${t.shape[d]}): mouse wheel here, or Shift+wheel / PageUp / PageDown over the image when active` }, label, range, value);
+        const dim = el('span', { class: 'dim', title: `Dimension ${d} (${t.shape[d]}): mouse wheel here, or Shift+wheel / PageUp / PageDown over the image when active. In the tile view, click "dim ${d}" to tile along it.` }, label, range, value);
         dim.dataset.axis = String(d);
-        dim.addEventListener('mousedown', () => this.setActiveAxis(d));
+        label.addEventListener('mousedown', () => this.setActiveAxis(d));
+        dim.addEventListener('mousedown', () => { if (!this.slice.tiles) this.setActiveAxis(d); });
         // Plain wheel over a slider steps that axis.
         dim.addEventListener('wheel', e => {
           e.preventDefault();
-          this.setActiveAxis(d);
+          if (!this.slice.tiles) this.setActiveAxis(d);
           this.wheelStep(e.deltaY || e.deltaX, e.deltaMode, d);
         }, { passive: false });
         parts.push(dim);
@@ -785,6 +833,13 @@ export class ImageView {
     c.addEventListener('contextmenu', e => {
       const r = c.getBoundingClientRect();
       this.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+      if (this.tilesOn()) {
+        // Pixel commands do not apply to the tile view.
+        this.menuPixel = undefined;
+        this.hover = undefined;
+        this.updateMenuContext();
+        return;
+      }
       this.updateHover();
       this.menuPixel = this.hover;
     });
@@ -793,7 +848,8 @@ export class ImageView {
         const L = this.tileLayout();
         if (e.key === 'Escape') this.setTiles(false);
         else if (e.key === 'Enter') this.selectTile(this.tileHover?.k ?? this.slice.index[this.slice.active] ?? 0);
-        else if (e.key === 'f' || e.key === 'F') { this.tileView = { scroll: 0, scale: 0 }; this.requestDraw(); }
+        else if (e.key === 'f' || e.key === 'F') this.fitOrTiles();
+        else if (e.key === '1') this.oneToOne();
         else if ((e.key === '+' || e.key === '=' || e.key === '-') && L) {
           this.tileView.scale = clamp(L.scale * (e.key === '-' ? 0.5 : 2), 4 / Math.max(this.currentFrame().packed.width, 1), MAX_SCALE);
           this.requestDraw();
@@ -832,6 +888,7 @@ export class ImageView {
   }
 
   private updateHover(): void {
+    if (this.tilesOn()) { this.updateStatus(); return; }
     let px: { x: number; y: number } | undefined;
     if (this.image && this.mouse) {
       const fp = this.currentFrame().packed;
@@ -856,7 +913,7 @@ export class ImageView {
       hostId: this.host.hostId,
       viewIndex: this.index,
       hasImage: !!this.image,
-      hasPixel: !!this.image && !!this.hover,
+      hasPixel: !!this.image && !!this.hover && !this.tilesOn(),
     };
     const key = JSON.stringify(ctx);
     if (key !== this.menuContextKey) {
@@ -871,8 +928,8 @@ export class ImageView {
     switch (command) {
       case 'copyPixel': if (px) this.host.onCopy(this.pixelValueText(px)); break;
       case 'copyPixelWithPos': if (px) this.host.onCopy(`${this.positionText(px)} ${this.pixelValueText(px)}`); break;
-      case 'fit': this.fit(true); break;
-      case 'zoom1': this.zoomTo(1); break;
+      case 'fit': this.fitOrTiles(); break;
+      case 'zoom1': this.oneToOne(); break;
       case 'savePng': this.host.onSave(this); break;
       case 'copyImage': void this.copyImage(); break;
     }
@@ -1112,6 +1169,20 @@ export class ImageView {
 }
 
 function clamp(v: number, lo: number, hi: number): number { return Math.min(hi, Math.max(lo, v)); }
+
+/** Nearest-neighbour subsampling by an integer step. */
+function subsample(p: PackedImage, step: number): PackedImage {
+  const w = Math.ceil(p.width / step), h = Math.ceil(p.height / step), nc = p.channels;
+  const data = new (p.data.constructor as { new(n: number): PixelArray })(w * h * nc);
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(p.height - 1, y * step);
+    for (let x = 0; x < w; x++) {
+      const si = (sy * p.width + Math.min(p.width - 1, x * step)) * nc, di = (y * w + x) * nc;
+      for (let c = 0; c < nc; c++) data[di + c] = p.data[si + c];
+    }
+  }
+  return { ...p, width: w, height: h, data };
+}
 
 /** Pointer capture throws for pointers that are no longer active (and synthetic events). */
 function capture(e: Element, pointerId: number, on: boolean): void {

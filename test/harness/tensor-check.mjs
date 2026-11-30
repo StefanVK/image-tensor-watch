@@ -70,4 +70,22 @@ const picked = Number(at('tile selected')[0].title.match(/\[(\d+), :, :\]$/)[1])
 assert.ok(picked > 0 && picked < 64, `selected ${picked}`);
 assert.equal(at('tiles esc')[0].tiles, false);
 assert.match(at('tiles esc')[0].title, new RegExp(`\\[${picked}, :, :\\]$`));
+// Auto range was switched on for the tensor only: an image shown next uses its type range again.
+assert.equal(at('tiles on')[0].rangeMode, 'auto');
+assert.match(at('switched to an image')[0].title, /^depth /);
+assert.equal(at('switched to an image')[0].rangeMode, 'type');
 console.log('tile view: ok');
+
+// Tiles along dim 1 stay when the dim-0 slider moves; the tiles then show n = 1.
+at = run('tile-nchw-actions');
+assert.equal(at('tiles along dim 1')[0].tiles, true);
+assert.equal(at('wheel over dim 0')[0].tiles, true);
+assert.equal(at('wheel over dim 0')[0].active, '1');
+assert.match(at('wheel over dim 0')[0].dims, /dim 01 \/ 2/);
+const nh = at('hover tile')[0].status.match(/^\[(\d+), (\d+), (\d+), (\d+)\] {2}(\S+)$/);
+assert.ok(nh, at('hover tile')[0].status);
+assert.equal(Number(nh[1]), 1);
+// The status shows 4 significant digits for large floats (1.001e6).
+const want = Number(nh[1]) * 1000000 + Number(nh[2]) * 10000 + Number(nh[3]) * 100 + Number(nh[4]);
+assert.ok(Math.abs(Number(nh[5]) - want) <= want * 1e-3, `${nh[5]} vs ${want}`);
+console.log('tiles with other dimensions: ok');

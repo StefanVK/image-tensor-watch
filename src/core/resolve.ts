@@ -106,8 +106,10 @@ export async function resolveLeaf(backend: DebugBackend, expression: string, ctx
     } catch { /* resolveImage reports it */ }
     const pointee = pointeeType(typeName);
     const tensorType = isTorchTensorType(typeName) ? typeName : pointee && isTorchTensorType(pointee) ? pointee : undefined;
-    // User descriptors for the same type take precedence over the built-in.
-    if (tensorType && !ctx.userDescriptors.some(d => matchDescriptor(d, tensorType))) {
+    // User descriptors and natvis image types for the same type take precedence over the built-in.
+    const userType = !!tensorType && (ctx.userDescriptors.some(d => matchDescriptor(d, tensorType))
+      || findNatvisTypes(ctx.natvis, tensorType).some(m => m.def.isImageWatchType || m.def.items.some(i => i.name === '[width]')));
+    if (tensorType && !userType) {
       const obj = tensorType === typeName ? expr : `*(${expr})`;
       const addr = backend.memoryReferenceIsAddress && memRef ? parseAddress(memRef) : undefined;
       let tensor: TensorInfo;

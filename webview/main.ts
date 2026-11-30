@@ -229,7 +229,8 @@ class App implements ViewHost {
     const byId = new Map(s.items.map(i => [i.id, i]));
     for (const i of s.items) this.knownExprs.set(i.id, i.expr);
     // Drop cached data for items that are gone.
-    for (const id of [...this.images.keys()]) if (!byId.has(id)) { this.images.delete(id); this.thumbs.delete(id); }
+    for (const id of [...this.images.keys()]) if (!byId.has(id)) this.images.delete(id);
+    for (const id of [...this.thumbs.keys()]) if (!byId.has(id)) this.thumbs.delete(id);
 
     for (const v of this.views) {
       if (!v.itemId) { v.setMessage(this.emptyMessage()); continue; }
@@ -279,7 +280,8 @@ class App implements ViewHost {
   private evictLarge(): void {
     const shown = new Set(this.visibleViews().map(v => v.itemId));
     for (const [id, img] of this.images) {
-      if (!shown.has(id) && img.packed.data.byteLength + (img.tensor?.data.byteLength ?? 0) > THUMB_MAX_BYTES) {
+      // Same predicate as requestNeeded: smaller images are kept for thumbnails.
+      if (!shown.has(id) && img.info.bytes > THUMB_MAX_BYTES) {
         this.images.delete(id);
         this.requested.delete(id);
       }
@@ -423,8 +425,9 @@ class App implements ViewHost {
   /** Thumbnail from a nearest-neighbour downsample, rendered with the image's natural range. */
   private thumbnail(id: string): HTMLCanvasElement | undefined {
     const img = this.images.get(id);
-    if (!img) return undefined;
     const cached = this.thumbs.get(id);
+    // Evicted large images keep their thumbnail until a newer one is rendered.
+    if (!img) return cached?.canvas;
     if (cached && cached.generation === img.generation) return cached.canvas;
     const { width: w, height: h, channels: nc, data } = img.packed;
     const s = Math.min(THUMB / w, THUMB / h, 8);

@@ -29,6 +29,7 @@ interface WatchEntry { id: string; expr: string }
 const WATCHES_KEY = 'imageWatch.watches';
 /** Bytes per base64 evaluate for Python tensors (1 MB: ~65 ms; much larger strings get slow in debugpy). */
 const PY_CHUNK = 1 << 20;
+const RESUME_COMMANDS = new Set(['continue', 'next', 'stepIn', 'stepOut', 'reverseContinue', 'stepBack']);
 const PRIMITIVE = /^(unsigned |signed )?(char|short|int|long|long long|float|double|bool|wchar_t|char8_t|char16_t|char32_t|__int64|size_t|u?int\d+_t)$/;
 
 export class ImageWatchController implements vscode.Disposable {
@@ -49,6 +50,8 @@ export class ImageWatchController implements vscode.Disposable {
   /** Frame of the current generation (Python tensors are fetched by evaluating in it). */
   private frameId: number | undefined;
   private snapshotCounter = 0;
+  /** Python snapshot keys whose release failed. */
+  private readonly pyUnreleased = new Set<string>();
   /** Per debug session data (learned struct layouts), by session id. */
   private readonly sessionCaches = new Map<string, Map<string, unknown>>();
   /** Cancels memory reads of a superseded generation. */
@@ -78,14 +81,15 @@ export class ImageWatchController implements vscode.Disposable {
                 else if (m.event === 'invalidated' || m.event === 'memory') controller.scheduleRefresh(100);
               } else if (m.type === 'response' && m.success && (m.command === 'setVariable' || m.command === 'setExpression')) {
                 controller.scheduleRefresh(100);
+              } else if (m.type === 'response' && m.success && m.command && RESUME_COMMANDS.has(m.command)) {
+                // Memory reads of the stopped state are useless (and may fail) once it runs.
+                if (!vscode.debug.activeDebugSession || session.id === vscode.debug.activeDebugSession.id) controller.readToken.cancelled = true;
               }
             },
             onWillReceiveMessage(m: { type: string; command?: string }) {
-              if (m.type === 'request' && (m.command === 'continue' || m.command === 'next' || m.command === 'stepIn' || m.command === 'stepOut' || m.command === 'reverseContinue' || m.command === 'stepBack')) {
+              if (m.type === 'request' && m.command && RESUME_COMMANDS.has(m.command)) {
                 if (!vscode.debug.activeDebugSession || session.id === vscode.debug.activeDebugSession.id) {
                   controller.running = true;
-                  // Memory reads of the stopped state are useless (and may fail) once it runs.
-                  controller.readToken.cancelled = true;
                   controller.postState();
                 }
               }
@@ -321,6 +325,7 @@ export class ImageWatchController implements vscode.Disposable {
     const backend = python ? dap : new LocalEvalBackend(dap);
     const ctx: ResolveContext = { natvis: this.registry.natvis, userDescriptors: this.registry.descriptors, builtins: settings.builtinTypes, python };
     this.frameId = frameId;
+    if (python && this.pyUnreleased.size) await this.releasePythonSnapshots(session, frameId);
 
     let locals: { expr: string; probed: boolean }[] = [];
     if (settings.localsEnabled) {
@@ -392,13 +397,15 @@ export class ImageWatchController implements vscode.Disposable {
     const vars = (await Promise.all(picked.map(s => backend.variables(s.variablesReference)))).flat();
     const out: { expr: string; probed: boolean }[] = [];
     const seen = new Set<string>();
+    const count = new Map<string, number>();
+    for (const v of vars) { const e = v.evaluateName || v.name; count.set(e, (count.get(e) ?? 0) + 1); }
     for (const v of vars) {
       if (out.length >= 64) break;
       const expr = v.evaluateName || v.name;
       if (!expr || seen.has(expr)) continue;
       if (ctx.python) {
         // By type name only (probing would evaluate every Python variable).
-        if (isPythonTensorType(v.type)) { seen.add(expr); out.push({ expr, probed: false }); }
+        if (isPythonTensorType(v.type)) { seen.add(expr); out.push({ expr, probed: true }); }
         continue;
       }
       const t = normalizeTypeName(v.type ?? '');
@@ -407,7 +414,8 @@ export class ImageWatchController implements vscode.Disposable {
       if (isKnownImageType(t, ctx) || (pointee && isKnownImageType(pointee, ctx))) {
         seen.add(expr);
         out.push({ expr, probed: false });
-        if (isTorchTensorType(t) || (pointee && isTorchTensorType(pointee))) backend.seed(expr, v);
+        // Shadowed names: the listed variable may not be the one `evaluate` finds.
+        if ((isTorchTensorType(t) || (pointee && isTorchTensorType(pointee))) && count.get(expr) === 1) backend.seed(expr, v);
       } else if (settings.localsProbe === 'all' && v.variablesReference > 0 && !pointee && !t.includes('[')
         && !/^std::|^class std::|lambda|^\(/.test(t) && !PRIMITIVE.test(t)) {
         seen.add(expr);
@@ -497,7 +505,17 @@ export class ImageWatchController implements vscode.Disposable {
       }
       return out;
     } finally {
-      await evaluateIn(session, frameId, releaseExpr(key), 'watch').catch(() => undefined);
+      await evaluateIn(session, frameId, releaseExpr(key), 'watch').catch(() => this.pyUnreleased.add(key));
+    }
+  }
+
+  /** Releases Python snapshots left behind by interrupted reads (called when stopped). */
+  private async releasePythonSnapshots(session: vscode.DebugSession, frameId: number): Promise<void> {
+    for (const key of [...this.pyUnreleased]) {
+      try {
+        await evaluateIn(session, frameId, releaseExpr(key), 'watch');
+        this.pyUnreleased.delete(key);
+      } catch { /* try again at the next stop */ }
     }
   }
 

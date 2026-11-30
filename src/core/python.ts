@@ -21,14 +21,14 @@ export function metaExpr(expr: string): string {
     + `'type': type(t).__module__ + '.' + type(t).__qualname__, `
     + `'shape': list(t.shape) if 'torch' in s.modules and isinstance(t, s.modules['torch'].Tensor) else None, `
     + `'dtype': str(getattr(t, 'dtype', '')), 'device': str(getattr(t, 'device', '')), 'layout': str(getattr(t, 'layout', ''))`
-    + `}))(${expr})`;
+    + `}))((${expr}\n))`; // own line: tuples ("a, b") and trailing comments stay inside
 }
 
 /** Stores the tensor's bytes (contiguous, CPU, C order) as a uint8 numpy array in sys.__dict__[key]. */
 export function snapshotExpr(expr: string, key: string): string {
   return `__import__('sys').__dict__.__setitem__('${key}', `
     + `(lambda t, T=__import__('torch'): (t.view(T.int16) if t.dtype == T.bfloat16 else t).numpy().reshape(-1).view('uint8'))`
-    + `((${expr}).detach().cpu().contiguous()))`;
+    + `((${expr}\n).detach().cpu().contiguous()))`;
 }
 
 export function snapshotSizeExpr(key: string): string {

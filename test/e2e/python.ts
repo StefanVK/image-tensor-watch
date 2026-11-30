@@ -45,6 +45,8 @@ export async function run(): Promise<void> {
   controller.addWatch('nchw.permute(0, 2, 3, 1)');
   controller.addWatch('undefined_name');
   controller.addWatch('@band(chw, 0)');
+  controller.addWatch('chw, small');        // a tuple, not a tensor
+  controller.addWatch('small  # note');     // trailing comment
 
   const config: vscode.DebugConfiguration = {
     name: 'e2e', type: 'debugpy', request: 'launch', program: path.join(folder.uri.fsPath, 'demo.py'), cwd: folder.uri.fsPath,
@@ -96,6 +98,8 @@ export async function run(): Promise<void> {
   check('numpy watch reports not a torch tensor', /numpy\.ndarray.*not a torch tensor/.test(byExpr('arr')?.error ?? ''), JSON.stringify(byExpr('arr')));
   check('undefined name reports an error', byExpr('undefined_name')?.status === 'error', JSON.stringify(byExpr('undefined_name')));
   check('operators reject tensors', /tensors/.test(byExpr('@band(chw, 0)')?.error ?? ''), JSON.stringify(byExpr('@band(chw, 0)')));
+  check('tuple expression is not a tensor', /builtins\.tuple.*not a torch tensor/.test(byExpr('chw, small')?.error ?? ''), JSON.stringify(byExpr('chw, small')));
+  expectTensor('small  # note', [8, 48, 64], 'float32');
   check('empty tensor reports an error', /empty/.test(byExpr('empty', 'locals')?.error ?? ''), JSON.stringify(byExpr('empty')));
   check('complex tensor reports unsupported dtype', /complex64/.test(byExpr('cplx', 'locals')?.error ?? ''), JSON.stringify(byExpr('cplx')));
 

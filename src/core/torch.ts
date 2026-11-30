@@ -260,7 +260,14 @@ export async function resolveTorchTensor(backend: DebugBackend, obj: string, rea
     // One tensor at a time learns the layout; the others wait for it.
     for (let pending; (pending = cache.get(PENDING_KEY) as Promise<unknown> | undefined);) await pending.catch(() => undefined);
     const L = cache.get(LAYOUT_KEY) as TorchLayout | null | undefined;
-    if (L) return readWithLayout(L, tensorAddr, readMemory);
+    if (L) {
+      try {
+        return await readWithLayout(L, tensorAddr, readMemory);
+      } catch {
+        // E.g. an address that is not the object's for this kind of expression: the walk decides.
+        return (await walk(backend, obj, readMemory, false)).info;
+      }
+    }
     if (L === undefined) {
       const learn = (async () => {
         const { info, layout } = await walk(backend, obj, readMemory, true);
