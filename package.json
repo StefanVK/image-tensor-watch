@@ -1,7 +1,7 @@
 {
   "name": "image-watch",
   "displayName": "Image Watch",
-  "description": "Watch window for in-memory images while debugging native code: natvis-driven custom types, linked viewports, pixel values when zoomed in.",
+  "description": "Watch window for in-memory images and tensors while debugging: natvis-driven custom types, libtorch / PyTorch tensors, linked viewports, pixel values when zoomed in.",
   "version": "0.1.0",
   "publisher": "local",
   "engines": {
@@ -16,7 +16,10 @@
     "debug",
     "natvis",
     "opencv",
-    "image watch"
+    "image watch",
+    "tensor",
+    "libtorch",
+    "pytorch"
   ],
   "icon": "media/icon.png",
   "main": "./dist/extension.js",

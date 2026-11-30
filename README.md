@@ -9,8 +9,11 @@ A watch window for in-memory images while debugging native code, modeled on Micr
   `[channels]`, `[width]`, `[height]`, `[data]`, `[stride]`, `[planes]`, `[range]`), so existing
   Image Watch natvis files work unchanged — or through a small JSON descriptor that works with
   every debugger.
-- **Element types** UINT8, INT8, UINT16, INT16, UINT32, INT32, FLOAT16, FLOAT32, FLOAT64; 1..N
-  channels; BGR/RGB/BGRA/RGBA/RG/UV/YUV, NV12, YUY2, multi-plane images.
+- **Element types** UINT8, INT8, UINT16, INT16, UINT32, INT32, INT64, FLOAT16, BFLOAT16, FLOAT32,
+  FLOAT64; 1..N channels; BGR/RGB/BGRA/RGBA/RG/UV/YUV, NV12, YUY2, multi-plane images.
+- **Tensors** (libtorch `at::Tensor` in C++, `torch.Tensor` in Python): any number of dimensions,
+  shown as 2-D slices — step through a dimension with the mouse wheel, or see all slices of it as
+  **tiles**; display range over the whole tensor. See [Tensors](#tensors).
 - **Up to four views** side by side (1, 2 horizontal, 2 vertical, 2×2) with **linked viewports**
   (zoom, pan and cursor follow each other) as an option.
 - **Pixel values drawn into the pixels** when zoomed in far enough; the status bar shows the
@@ -34,6 +37,7 @@ A watch window for in-memory images while debugging native code, modeled on Micr
 | CodeLLDB (`lldb`) | CodeLLDB extension | tested end-to-end |
 | GDB / LLDB via MI (`cppdbg`) | C/C++ extension | uses the same DAP requests; not tested yet |
 | `lldb-dap`, GDB's native DAP | | should work; not tested yet |
+| Python (`debugpy`) | Python Debugger extension | torch tensors only; tested end-to-end |
 
 The extension only uses standard Debug Adapter Protocol requests (`evaluate`, `variables`,
 `scopes`, `readMemory`), so any adapter that implements `readMemory` can work.
@@ -64,6 +68,38 @@ Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)").
    displayed, 8-bit PNG), Zoom to Fit, Zoom
    1:1 and Save as PNG; right-click a list item to copy its expression, add a local to the watch
    list or remove a watch.
+
+## Tensors
+
+![A 64-channel feature map stack as tiles, and an NCHW tensor tiled along C](docs/tensors.png)
+
+**libtorch** (`at::Tensor`, `torch::Tensor`, `at::TensorBase`, also through pointers and
+references) works with cppvsdbg and CodeLLDB without configuration: the extension reads the
+`c10::TensorImpl` (sizes, strides, storage offset, dtype, data pointer) from the debug information
+of your own program — libtorch's PDBs are not needed. Strided views (`permute`, `select`, `slice`,
+`expand`) are fine. Only CPU tensors can be read; watch a `.cpu()` copy of CUDA tensors. dtypes:
+uint8, int8, int16, int32, int64, float16, bfloat16, float32, float64, bool (shown as 0/1),
+quantized ints (raw values).
+
+**PyTorch** with the Python Debugger (`debugpy`): locals of type `Tensor`/`Parameter` are listed,
+and any expression that yields a tensor can be watched (`x[0]`, `feat.permute(0, 2, 3, 1)`, CUDA
+tensors too). There is no memory access from Python, so the tensor is copied once
+(`detach().cpu().contiguous()`) and transferred through `evaluate` in 1 MB pieces: about 1 s for
+16 MB.
+
+**Viewing.** The last two dimensions are shown (Y, X); a last dimension of 3 or 4 after two larger
+ones (`[H, W, 3]`) is shown as RGB(A) — the *channels last* checkbox switches that. Every other
+dimension gets a slider above the image:
+
+- mouse wheel over a slider, or **Shift+wheel** / **PageUp** / **PageDown** over the image, steps
+  the active (outlined) dimension; the plain wheel over the image still zooms;
+- **Tiles** shows every slice of the active dimension in a scrollable grid (wheel or drag scrolls,
+  Ctrl+wheel or `+`/`-` sizes the tiles); click a tile to show that slice, Esc to go back;
+- *Auto* range is the min/max of the whole tensor, so slices are comparable; the status bar shows
+  the full index of the element under the cursor, e.g. `[0, 3, 12, 15]`.
+
+The whole tensor is read when it is shown (limit: `imageWatch.maxImageSizeMB`), slicing is then
+instant. `@`-operators do not apply to tensors.
 
 ## Custom image types
 
@@ -179,12 +215,18 @@ npm run build          # dist/extension.js, dist/webview.js
 npm test               # unit tests (node:test)
 npm run test:e2e       # builds samples/demo with MSVC and debugs it in a real VS Code with cppvsdbg
 node out/test/e2e/run.js lldb      # same with CodeLLDB
+# libtorch (samples/torch; LIBTORCH = libtorch or pip torch dir, IW_TORCH_PATH = dirs of its DLLs):
+set IW_WORKSPACE=torch& set IW_SUITE=torch& node out/test/e2e/run.js cppvsdbg|lldb
+# Python (samples/torch_py; IW_PYTHON = python.exe with torch):
+set IW_WORKSPACE=torch_py& set IW_SUITE=python& node out/test/e2e/run.js debugpy
 node test/harness/make.mjs && node test/harness/shoot.mjs   # webview screenshots from e2e data
 node test/harness/menu-check.mjs   # context menu, webview side
+node test/harness/tensor-check.mjs # tensor slicing and tiles, webview side (after the libtorch e2e)
 ```
 
-The e2e runner uses the installed VS Code (`VSCODE_PATH` to override) and links the C/C++ and
-CodeLLDB extensions from `~/.vscode/extensions` into a temporary extensions folder.
+The e2e runner uses the installed VS Code (`VSCODE_PATH` to override) and links the C/C++,
+CodeLLDB and Python extensions from `~/.vscode/extensions` into a temporary extensions folder.
+`IW_TRACE=1` logs every DAP request with its duration.
 
 Layout: `src/core` is debugger- and VS Code-independent (resolver, natvis, expression rewriting
 and local evaluation, packing, rendering, operators); `src/debug` talks DAP; `src/panel` holds the
@@ -194,5 +236,7 @@ controller and webview hosts; `webview/` is the UI.
 
 - Only interleaved and simple planar layouts (plus NV12/YUY2); no YV12/IYUV yet.
 - No D3D/GPU resources and no image files (`@file`) as in Image Watch.
+- Tensors: CUDA memory cannot be read from C++; numpy arrays, complex, sparse and nested tensors
+  are not supported; libtorch layouts older than ~1.10 are not recognized.
 - Natvis `<Intrinsic>`, `<CustomListItems>` and view-specific items are not interpreted by the
   extension (they work when the debugger applies the natvis itself).
