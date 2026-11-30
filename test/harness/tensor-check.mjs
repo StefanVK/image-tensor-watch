@@ -123,3 +123,15 @@ assert.equal(at('mask (2-D)')[0].tiles, false);
 assert.match(at('chw')[0].title, /^chw /);
 assert.equal(at('chw')[0].tiles, true);
 console.log('mode kept across tensors: ok');
+
+// 3-D view: Shift+wheel steps the highlighted slice, Tiles replace it, Esc leaves.
+at = run('stack3d-actions');
+assert.equal(at('3d on')[0].stack, true);
+assert.match(at('3d on')[0].status, /^64 slices along dim 0 in 3-D; highlighted: 0/);
+assert.match(at('3d shift-wheel')[0].title, /\[2, :, :\]$/);
+assert.match(at('3d shift-wheel')[0].status, /highlighted: 2/);
+assert.equal(at('tiles replace 3d')[0].stack, false);
+assert.equal(at('tiles replace 3d')[0].tiles, true);
+assert.equal(at('3d esc')[0].stack, false);
+assert.equal(at('3d esc')[0].tiles, false);
+console.log('3-D view: ok');

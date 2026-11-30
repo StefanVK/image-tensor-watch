@@ -80,6 +80,24 @@ if (torchDump) {
       ],
       hover: { view: 0, x: 0.3, y: 0.3 },
     },
+    // 3-D view (branch tensor-3d).
+    stack3d: {
+      layout: '2h', linked: false,
+      views: [
+        { itemId: id('feat'), opts: { rangeMode: 'auto', colormap: 'turbo' }, slice: { shape: [64, 32, 32], index: [20, 0, 0], active: 0, channelsLast: false, view3d: true, defaultsApplied: true } },
+        { itemId: id('chw'), opts: { rangeMode: 'auto', colormap: 'viridis' }, slice: { shape: [8, 48, 64], index: [3, 0, 0], active: 0, channelsLast: false, view3d: true, defaultsApplied: true } },
+      ],
+    },
+    'stack3d-actions': {
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat') }],
+      actions: [
+        { click: 'button[title^="Show the slices"]', view: 0 }, { snap: '3d on' },
+        { wheel: 'canvas', view: 0, shift: true, deltaY: 100, times: 2 }, { snap: '3d shift-wheel' },
+        { click: 'button[title^="Show all slices"]', view: 0 }, { snap: 'tiles replace 3d' },
+        { click: 'button[title^="Show the slices"]', view: 0 }, { key: 'Escape', view: 0 }, { snap: '3d esc' },
+      ],
+    },
     // Tile view interaction, checked by test/harness/tensor-check.mjs.
     'tile-actions': {
       torch: true,
@@ -212,6 +230,7 @@ setTimeout(async () => {
         active: [...x.querySelectorAll('.dim.active')].map(d => d.dataset.axis).join(','),
         status: x.querySelector('.status-left').textContent,
         tiles: x.querySelector('.canvas-wrap').classList.contains('tiles'),
+        stack: x.querySelector('.canvas-wrap').classList.contains('stack'),
         rangeMode: x.querySelector('.view-controls select').value,
         right: x.querySelector('.status-right').textContent,
       })) });

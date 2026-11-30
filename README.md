@@ -91,6 +91,8 @@ tensors too). There is no memory access from Python, so the tensor is copied onc
 (`detach().cpu().contiguous()`) and transferred through `evaluate` in 1 MB pieces: about 1 s for
 16 MB.
 
+![The same feature maps as a 3-D stack, and a CHW tensor with low values transparent](docs/tensors-3d.png)
+
 **Viewing.** The last two dimensions are shown (Y, X); a last dimension of 3 or 4 after two larger
 ones (`[H, W, 3]`) is shown as RGB(A) — the *channels last* checkbox switches that. Every other
 dimension gets a slider above the image:
@@ -99,6 +101,9 @@ dimension gets a slider above the image:
   the active (outlined) dimension; the plain wheel over the image still zooms;
 - **Tiles** shows every slice of the active dimension in a scrollable grid (wheel or drag scrolls,
   Ctrl+wheel or `+`/`-` sizes the tiles); click a tile to show that slice, Esc to go back;
+- **3D** stacks the slices of the active dimension in depth, semi-transparent (*low values
+  transparent* lets high activations show through); drag rotates, wheel zooms, Shift+wheel moves
+  the highlighted slice, double-click resets the view, Esc goes back;
 - *Auto* range is the min/max of the whole tensor, so slices are comparable; the status bar shows
   the full index of the element under the cursor, e.g. `[0, 3, 12, 15]`.
 
