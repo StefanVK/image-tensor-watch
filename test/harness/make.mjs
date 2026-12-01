@@ -73,10 +73,10 @@ if (torchDump) {
     },
     tiles: {
       torch: 'only', // screenshots: the libtorch sample's locals only
-      layout: '2h', linked: true,
+      layout: '2h', linked: false,
       views: [
         { itemId: id('feat'), opts: { colormap: 'viridis' }, slice: { shape: [64, 32, 32], index: [13, 0, 0], active: 0, channelsLast: false, tiles: true } },
-        { itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [1, 2, 0, 0], active: 1, channelsLast: false, tiles: true } },
+        { itemId: id('feat'), opts: { rangeMode: 'auto', colormap: 'turbo' }, slice: { shape: [64, 32, 32], index: [13, 0, 0], active: 0, channelsLast: false, view3d: true, defaultsApplied: true } },
       ],
       hover: { view: 0, x: 0.3, y: 0.3 },
     },
