@@ -66,6 +66,8 @@ const TILE_MIN_PX = 48;
 /** Tile bitmaps kept, and elements rendered into new tiles per animation frame. */
 const TILE_CACHE_MAX = 512;
 const TILE_FRAME_PX = 4_000_000;
+/** Width of the tile view's scroll bar gutter (CSS px). */
+const SB_W = 12;
 
 export const DEFAULT_OPTIONS: ViewOptions = { rangeMode: 'type', channel: -1, colormap: 'gray' };
 
@@ -143,6 +145,11 @@ export class ImageView {
   private tileLayoutCache: { key: string; layout: TileLayout } | undefined;
   /** Hovered tile and element in it. */
   private tileHover: { k: number; x: number; y: number } | undefined;
+  /** Scroll bar: hovered, thumb drag, held track (page repeat timer, last pointer y). */
+  private sbHot = false;
+  private sbDrag: { y: number; scroll: number } | undefined;
+  private sbRepeat = 0;
+  private sbPointerY = 0;
   /** Pointer-down position in tile mode (click vs. drag). */
   private press: { x: number; y: number; scroll: number; moved: boolean } | undefined;
 
@@ -352,8 +359,9 @@ export class ImageView {
     if (!this.tilesOn()) return undefined;
     const fp = this.currentFrame().packed;
     const n = this.slice.shape[this.slice.active];
-    const { w: W, h: H } = this.size();
-    if (W === 0 || H === 0) return undefined;
+    const { w: Wc, h: H } = this.size();
+    if (Wc === 0 || H === 0) return undefined;
+    const W = Math.max(1, Wc - SB_W); // gutter for the scroll bar
     const lkey = `${W}|${H}|${n}|${fp.width}|${fp.height}|${this.tileView.scale}`;
     if (this.tileLayoutCache?.key === lkey) return this.tileLayoutCache.layout;
     let scale = this.tileView.scale;
@@ -377,6 +385,61 @@ export class ImageView {
     return layout;
   }
 
+  /** Scroll bar geometry (CSS px), or undefined when everything fits. */
+  private scrollbar(L: TileLayout): { x: number; by: number; bh: number; H: number } | undefined {
+    const { w: W, h: H } = this.size();
+    if (L.contentH <= H) return undefined;
+    const bh = Math.max(24, (H * H) / L.contentH);
+    const by = (this.tileView.scroll / (L.contentH - H)) * (H - bh);
+    return { x: W - SB_W, by, bh, H };
+  }
+
+  /** After the tile view scrolled: clamp, keep the selected tile in view (slider follows), redraw. */
+  private tilesScrolled(): void {
+    const L = this.tileLayout();
+    if (!L) return;
+    this.clampTileScroll(L);
+    this.followScroll(L);
+    this.requestDraw();
+  }
+
+  /**
+   * When the selected tile left the view, the selection (and the slider) moves to the nearest visible
+   * row, same column; for tiles taller than the view to the tile at the view's center.
+   */
+  private followScroll(L: TileLayout): void {
+    const H = this.size().h;
+    const scroll = this.tileView.scroll;
+    const k = this.slice.index[this.slice.active] ?? 0;
+    const row = Math.floor(k / L.cols), col = k % L.cols;
+    // Rows whose center is in the view.
+    const first = Math.max(0, Math.ceil((scroll - TILE_GAP - L.th / 2) / L.pitchY));
+    const last = Math.min(L.rows - 1, Math.floor((scroll + H - TILE_GAP - L.th / 2) / L.pitchY));
+    let target: number;
+    if (first > last) target = clamp(Math.floor((scroll + H / 2 - TILE_GAP) / L.pitchY), 0, L.rows - 1);
+    else if (row < first) target = first;
+    else if (row > last) target = last;
+    else return;
+    const k2 = Math.min(L.n - 1, target * L.cols + col);
+    if (k2 === k) return;
+    this.slice.index[this.slice.active] = k2;
+    this.sliceChanged();
+  }
+
+  /** Track click / hold: one page toward the pointer (stops when the thumb is under it). */
+  private pageToward(y: number): boolean {
+    const L = this.tileLayout();
+    const sb = L && this.scrollbar(L);
+    if (!L || !sb || (y >= sb.by && y <= sb.by + sb.bh)) return false;
+    this.tileView.scroll += (y < sb.by ? -1 : 1) * sb.H * 0.9;
+    this.tilesScrolled();
+    return true;
+  }
+
+  private stopPaging(): void {
+    if (this.sbRepeat) { clearTimeout(this.sbRepeat); clearInterval(this.sbRepeat); this.sbRepeat = 0; }
+  }
+
   private clampTileScroll(L: TileLayout): void {
     this.tileView.scroll = clamp(this.tileView.scroll, 0, Math.max(0, L.contentH - this.size().h));
   }
@@ -396,6 +459,7 @@ export class ImageView {
   private tileAt(sx: number, sy: number): { k: number; x: number; y: number } | undefined {
     const L = this.tileLayout();
     if (!L) return undefined;
+    if (sx >= this.size().w - SB_W && L.contentH > this.size().h) return undefined;
     const cx = sx - L.x0, cy = sy + this.tileView.scroll - TILE_GAP;
     const col = Math.floor(cx / L.pitchX), row = Math.floor(cy / L.pitchY);
     if (col < 0 || col >= L.cols || row < 0) return undefined;
@@ -497,12 +561,14 @@ export class ImageView {
       }
     }
     if (pending) this.requestDraw(); // render the rest in the next frames
-    // Scroll bar.
-    if (L.contentH > H) {
-      const bh = Math.max(20, (H * H) / L.contentH);
-      const by = (this.tileView.scroll / (L.contentH - H)) * (H - bh);
-      ctx.fillStyle = 'rgba(128,128,128,0.45)';
-      ctx.fillRect(this.size().w - 6, by, 4, bh);
+    // Scroll bar: track and thumb; wider while hovered or dragged.
+    const sb = this.scrollbar(L);
+    if (sb) {
+      const active = this.sbHot || !!this.sbDrag;
+      if (active) { ctx.fillStyle = 'rgba(128,128,128,0.15)'; ctx.fillRect(sb.x, 0, SB_W, sb.H); }
+      const tw = active ? SB_W - 2 : 6;
+      ctx.fillStyle = this.sbDrag ? 'rgba(160,160,160,0.8)' : active ? 'rgba(150,150,150,0.65)' : 'rgba(128,128,128,0.45)';
+      ctx.fillRect(sb.x + SB_W - tw - 1, sb.by, tw, sb.bh);
     }
   }
 
@@ -779,10 +845,9 @@ export class ImageView {
           this.clampTileScroll(L2);
         } else {
           this.tileView.scroll += d;
-          this.clampTileScroll(L);
         }
+        this.tilesScrolled();
         this.updateTileHover(e.clientX, e.clientY);
-        this.requestDraw();
         return;
       }
       // Shift+wheel steps the active tensor axis (Chromium reports Shift+wheel as deltaX).
@@ -799,6 +864,23 @@ export class ImageView {
       capture(c, e.pointerId, true);
       c.focus();
       if (this.tilesOn()) {
+        const r = c.getBoundingClientRect();
+        const sx = e.clientX - r.left, sy = e.clientY - r.top;
+        const L = this.tileLayout();
+        const sb = L && this.scrollbar(L);
+        if (sb && sx >= sb.x) {
+          // Scroll bar: drag the thumb, or page toward the pointer (repeating while held).
+          if (sy >= sb.by && sy <= sb.by + sb.bh) this.sbDrag = { y: e.clientY, scroll: this.tileView.scroll };
+          else {
+            this.sbPointerY = sy;
+            this.pageToward(sy);
+            this.sbRepeat = window.setTimeout(() => {
+              this.sbRepeat = window.setInterval(() => { if (!this.pageToward(this.sbPointerY)) this.stopPaging(); }, 60);
+            }, 350);
+          }
+          this.requestDraw();
+          return;
+        }
         // Drag scrolls; a click (no movement) selects the tile.
         this.press = { x: e.clientX, y: e.clientY, scroll: this.tileView.scroll, moved: false };
         return;
@@ -810,12 +892,22 @@ export class ImageView {
       const r = c.getBoundingClientRect();
       this.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
       if (this.tilesOn()) {
+        const L = this.tileLayout();
+        const sb = L && this.scrollbar(L);
+        if (this.sbDrag && L && sb) {
+          // Thumb drag: the pointer's movement over the track maps to the content.
+          this.tileView.scroll = this.sbDrag.scroll + (e.clientY - this.sbDrag.y) * (L.contentH - sb.H) / Math.max(1, sb.H - sb.bh);
+          this.tilesScrolled();
+          return;
+        }
+        this.sbPointerY = this.mouse.y;
+        const hot = !!sb && this.mouse.x >= sb.x;
+        if (hot !== this.sbHot) { this.sbHot = hot; c.style.cursor = hot ? 'default' : ''; this.requestDraw(); }
         if (this.press) {
           if (Math.abs(e.clientY - this.press.y) + Math.abs(e.clientX - this.press.x) > 4) this.press.moved = true;
           if (this.press.moved) {
             this.tileView.scroll = this.press.scroll - (e.clientY - this.press.y);
-            const L = this.tileLayout();
-            if (L) this.clampTileScroll(L);
+            this.tilesScrolled();
             wrap.classList.add('dragging');
           }
         }
@@ -832,6 +924,13 @@ export class ImageView {
       this.updateHover();
     });
     const end = (e: PointerEvent) => {
+      if (this.sbDrag || this.sbRepeat) {
+        this.sbDrag = undefined;
+        this.stopPaging();
+        capture(c, e.pointerId, false);
+        this.requestDraw();
+        return;
+      }
       if (this.press) {
         const p = this.press;
         this.press = undefined;
@@ -850,6 +949,7 @@ export class ImageView {
     c.addEventListener('pointercancel', end);
     c.addEventListener('pointerleave', () => {
       this.mouse = undefined;
+      if (this.sbHot && !this.sbDrag) { this.sbHot = false; c.style.cursor = ''; this.requestDraw(); }
       if (this.tileHover) { this.tileHover = undefined; this.requestDraw(); this.updateStatus(); }
       if (!this.drag) { this.hover = undefined; this.host.onHover(this, undefined); this.requestDraw(); this.updateStatus(); }
     });
@@ -880,8 +980,7 @@ export class ImageView {
           this.requestDraw();
         } else if ((e.key === 'PageDown' || e.key === 'PageUp') && L) {
           this.tileView.scroll += (e.key === 'PageDown' ? 1 : -1) * this.size().h * 0.9;
-          this.clampTileScroll(L);
-          this.requestDraw();
+          this.tilesScrolled();
         } else return;
         e.preventDefault();
         return;

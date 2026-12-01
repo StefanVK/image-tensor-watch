@@ -100,3 +100,15 @@ assert.match(at('slider to 30')[0].title, /\[30, :, :\]$/);
 // The tile under the view center after scrolling to it is tile 30.
 assert.match(at('hover')[0].status, /^\[30, \d+, \d+\] {2}-?[\d.]+$/);
 console.log('zoomed tiles: ok');
+
+// Scroll bar: dragging the thumb and clicking the track scroll the tiles (no tile gets selected by the
+// click, the view stays in tile mode); the selection follows into view, so the slider updates.
+at = run('tiles-scroll');
+const sel = step => Number(at(step)[0].title.match(/\[(\d+), :, :\]$/)[1]);
+assert.equal(sel('zoomed'), 0);
+assert.ok(sel('thumb dragged') > 0, `thumb drag: ${at('thumb dragged')[0].title}`);
+assert.ok(sel('track clicked') > sel('thumb dragged'), `track click: ${at('track clicked')[0].title}`);
+for (const st of ['thumb dragged', 'track clicked', 'wheel to top']) assert.equal(at(st)[0].tiles, true, st);
+assert.match(at('thumb dragged')[0].dims, new RegExp(`dim 0${sel('thumb dragged')} / 64`));
+assert.ok(sel('wheel to top') < sel('track clicked'), `wheel up: ${at('wheel to top')[0].title}`);
+console.log('tile scroll bar: ok');

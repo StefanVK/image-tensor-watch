@@ -106,6 +106,18 @@ if (torchDump) {
         { hover: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'hover' },
       ],
     },
+    // Scroll bar: thumb drag and track clicks scroll; the selection (slider) follows into view.
+    'tiles-scroll': {
+      torch: 'only',
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat'), opts: { colormap: 'viridis' } }],
+      actions: [
+        { click: 'button[title^="Show all slices"]', view: 0 }, { key: '+', view: 0 }, { snap: 'zoomed' },
+        { ptr: { view: 0, steps: [['pointerdown', 1, -4, 0, 12], ['pointermove', 1, -4, 0, 212], ['pointerup', 1, -4, 0, 212]] } }, { snap: 'thumb dragged' },
+        { ptr: { view: 0, steps: [['pointerdown', 1, -4, 1, -6], ['pointerup', 1, -4, 1, -6]] } }, { snap: 'track clicked' },
+        { wheel: 'canvas', view: 0, deltaY: -100000, times: 1 }, { snap: 'wheel to top' },
+      ],
+    },
     // Tiles along dim 1 of nchw: the dim-0 slider only changes the fixed index.
     'tile-nchw-actions': {
       torch: true,
@@ -211,6 +223,13 @@ setTimeout(async () => {
       c.dispatchEvent(new PointerEvent('pointermove', o));
       c.dispatchEvent(new PointerEvent('pointerdown', o));
       c.dispatchEvent(new PointerEvent('pointerup', o));
+    } else if (a.ptr) {
+      const c = views()[a.ptr.view].querySelector('.view-canvas');
+      const r = c.getBoundingClientRect();
+      for (const [type, fx, dx, fy, dy] of a.ptr.steps) {
+        c.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * fx + dx, clientY: r.top + r.height * fy + dy, bubbles: true, pointerId: 1, button: 0 }));
+        await tick();
+      }
     } else if (a.clickItem) {
       document.querySelector('.item .name[title="' + a.clickItem + '"]').closest('.item').click();
     } else if (a.click) {
