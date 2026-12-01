@@ -47,8 +47,8 @@ The extension only uses standard Debug Adapter Protocol requests (`evaluate`, `v
 ```
 npm ci
 npm run build
-npm run package        # -> image-tensor-watch-0.1.1.vsix
-code --install-extension image-tensor-watch-0.1.1.vsix
+npm run package        # -> image-tensor-watch-0.1.2.vsix
+code --install-extension image-tensor-watch-0.1.2.vsix
 ```
 
 Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)", or the *torch* /
