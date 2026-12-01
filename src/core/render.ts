@@ -151,6 +151,56 @@ export function renderRgba(img: PackedImage, range: [number, number], opts: Disp
   return rgba;
 }
 
+/** A number format for the values drawn into pixels; `width` bounds the characters of any value. */
+export interface CellFormat { width: number; format(v: number): string }
+
+function special(v: number): string | undefined {
+  if (v !== v) return 'NaN';
+  if (v === Infinity) return 'Inf';
+  if (v === -Infinity) return '-Inf';
+  return undefined;
+}
+
+function fixed(v: number, d: number): string {
+  const s = special(v);
+  if (s) return s;
+  const t = v.toFixed(d);
+  return /^-0(\.0*)?$/.test(t) ? t.slice(1) : t; // no "-0.00"
+}
+
+function expo(v: number, m: number): string {
+  return special(v) ?? (v === 0 ? (0).toExponential(m) : v.toExponential(m)).replace('e+', 'e');
+}
+
+/**
+ * Formats for the values drawn into pixels, best first. They depend only on the value range of the
+ * whole image (`min`, `max` of the finite values), never on which pixels are visible, and every value
+ * gets the same number of decimals: panning never changes the text, zooming picks another format.
+ * Floats: fixed point with 4 significant digits for the largest magnitude, then fewer decimals,
+ * then exponent notation.
+ */
+export function cellFormats(min: number, max: number, isFloat: boolean): CellFormat[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) { min = 0; max = 0; }
+  if (!isFloat) {
+    const f = (v: number) => special(v) ?? String(v);
+    return [{ width: Math.max(f(min).length, f(max).length, 1), format: f }];
+  }
+  const maxAbs = Math.max(Math.abs(min), Math.abs(max));
+  const out: CellFormat[] = [];
+  const add = (format: (v: number) => string) => out.push({ width: Math.max(format(min).length, format(max).length), format });
+  if (maxAbs === 0) {
+    add(v => fixed(v, 0));
+    return out;
+  }
+  const intDigits = maxAbs >= 1 ? Math.floor(Math.log10(maxAbs)) + 1 : 1;
+  if (intDigits <= 7) {
+    const dMax = maxAbs >= 1 ? Math.max(0, 4 - intDigits) : Math.min(6, Math.ceil(-Math.log10(maxAbs)) + 3);
+    for (let d = dMax; d >= Math.max(0, dMax - 2); d--) add(v => fixed(v, d));
+  }
+  for (const m of [2, 1, 0]) add(v => expo(v, m));
+  return out;
+}
+
 /** Compact value formatting for pixel text and the status bar. */
 export function formatValue(v: number, isFloat: boolean, digits = 4): string {
   if (v !== v) return 'NaN';

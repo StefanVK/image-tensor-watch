@@ -1,6 +1,6 @@
 import type { PackedImage, PixelArray } from '../src/core/image';
 import { channelNames, DisplayFormat, isFloatType } from '../src/core/pixelTypes';
-import { ChannelStats, ColormapName, computeStats, DisplayOptions, effectiveRange, formatValue, RangeMode, renderRgba } from '../src/core/render';
+import { cellFormats, ChannelStats, ColormapName, computeStats, DisplayOptions, effectiveRange, formatValue, RangeMode, renderRgba } from '../src/core/render';
 import { canChannelsLast, defaultChannelsLast, sliceGeometry, SliceGeometry, sliceOffset } from '../src/core/tensor';
 import type { ItemInfo } from '../src/protocol';
 import { button, el, select } from './dom';
@@ -1127,7 +1127,8 @@ export class ImageView {
 
   private drawPixelValues(rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, o: { x: number; y: number }): void {
     const img = this.image!;
-    const fp = this.currentFrame().packed;
+    const fr = this.currentFrame();
+    const fp = fr.packed;
     const s = this.viewport.scale;
     const nc = fp.channels;
     const chans = this.opts.channel >= 0 ? [this.opts.channel] : Array.from({ length: Math.min(nc, 4) }, (_, k) => k);
@@ -1138,20 +1139,18 @@ export class ImageView {
     const isF = isFloatType(img.info.elementType);
     const { width, data } = fp;
 
-    // Pick the most significant digits (floats: 4, 3, 2) and the largest font that fit a pixel.
+    // One format for the whole image (from its value range, for tensors the whole tensor's), the
+    // first that fits a pixel: the text depends on the zoom, never on which pixels are visible.
     ctx.font = `${fs}px ${this.fontFamily}`;
     const charW = (ctx.measureText('0').width || fs * 0.6) / fs;
-    let digits = 0;
-    for (const d of isF ? [4, 3, 2] : [0]) {
-      let widest = 0;
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (const c of chans) {
-        const t = formatValue(data[(y * width + x) * nc + c], isF, d);
-        if (t.length > widest) widest = t.length;
-      }
-      const fit = Math.min(fs, Math.floor((s * 0.92) / (widest * charW)));
-      if (fit >= MIN_FONT) { fs = fit; digits = d; break; }
-      if (!isF || d === 2) return;
+    let lo = Infinity, hi = -Infinity;
+    for (const c of chans) { const st = fr.stats[c]; if (st) { lo = Math.min(lo, st.min); hi = Math.max(hi, st.max); } }
+    let fmt: ((v: number) => string) | undefined;
+    for (const f of cellFormats(lo, hi, isF)) {
+      const fit = Math.min(fs, Math.floor((s * 0.92) / (Math.max(f.width, 3) * charW)));
+      if (fit >= MIN_FONT) { fs = fit; fmt = f.format; break; }
     }
+    if (!fmt) return;
     ctx.font = `${fs}px ${this.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1163,7 +1162,7 @@ export class ImageView {
         ctx.fillStyle = lum > 140 ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.92)';
         const cx = o.x + (x + 0.5) * s;
         const cy = o.y + (y + 0.5) * s - ((lines - 1) * lh) / 2;
-        chans.forEach((c, k) => ctx.fillText(formatValue(data[(y * width + x) * nc + c], isF, digits || 4), cx, cy + k * lh));
+        chans.forEach((c, k) => ctx.fillText(fmt!(data[(y * width + x) * nc + c]), cx, cy + k * lh));
       }
     }
   }

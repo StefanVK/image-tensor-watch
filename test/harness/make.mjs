@@ -39,6 +39,16 @@ const scenarios = {
     hover: { view: 0, x: 0.45, y: 0.5 },
     menuTest: true,
   },
+  // Pixel text: same image and zoom, panned to different places (decimals must match).
+  cells: {
+    layout: '4', linked: false,
+    views: [
+      { itemId: id('ramp'), viewport: { cx: 3, cy: 3, scale: 48 } },
+      { itemId: id('ramp'), viewport: { cx: 40, cy: 30, scale: 48 } },
+      { itemId: id('ramp'), viewport: { cx: 40, cy: 30, scale: 30 } },
+      { itemId: id('mat'), viewport: { cx: 50, cy: 40, scale: 60 }, opts: { rangeMode: 'auto', channel: -1, colormap: 'gray' } },
+    ],
+  },
   float: {
     layout: '2v', linked: false,
     views: [
