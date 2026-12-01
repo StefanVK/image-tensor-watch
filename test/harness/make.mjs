@@ -76,7 +76,7 @@ if (torchDump) {
       layout: '2h', linked: false,
       views: [
         { itemId: id('feat'), opts: { colormap: 'viridis' }, slice: { shape: [64, 32, 32], index: [13, 0, 0], active: 0, channelsLast: false, tiles: true } },
-        { itemId: id('feat'), opts: { rangeMode: 'auto', colormap: 'turbo' }, slice: { shape: [64, 32, 32], index: [13, 0, 0], active: 0, channelsLast: false, view3d: true, defaultsApplied: true } },
+        { itemId: id('feat'), opts: { colormap: 'viridis' }, slice: { shape: [64, 32, 32], index: [18, 0, 0], active: 0, channelsLast: false }, viewport: { cx: 8, cy: 10, scale: 36 } },
       ],
       hover: { view: 0, x: 0.3, y: 0.3 },
     },

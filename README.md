@@ -75,7 +75,7 @@ in its `launch.json`, and `python` in `samples/torch_py/.vscode/launch.json` to 
 
 ## Tensors
 
-![A 64-channel feature map stack as tiles, and the same tensor as a 3-D stack](docs/tensors.png)
+![A 64-channel feature map stack as tiles, and slice 18 zoomed in with its values](docs/tensors.png)
 
 **libtorch** (`at::Tensor`, `torch::Tensor`, `at::TensorBase`, also through pointers and
 references) works with cppvsdbg and CodeLLDB without configuration: the extension reads the
