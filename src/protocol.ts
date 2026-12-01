@@ -53,8 +53,6 @@ export type ToWebview =
 export type FromWebview =
   | { type: 'ready'; hostId?: string }
   | { type: 'notify'; level: 'info' | 'warning'; text: string }
-  /** Put this PNG on the system clipboard (the webview's own clipboard access failed). */
-  | { type: 'copyImage'; name: string; dataUrl: string; width: number; height: number }
   | { type: 'addWatch'; expr: string }
   | { type: 'editWatch'; id: string; expr: string }
   | { type: 'removeWatch'; id: string }

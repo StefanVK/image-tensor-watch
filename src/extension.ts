@@ -70,9 +70,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<ImageW
 
   // Webview context menu ("webview/context"): VS Code passes the element's data-vscode-context.
   interface MenuContext { hostId?: string; viewIndex?: number; itemId?: string; expr?: string }
+  // The browser clipboard needs document focus, which a context-menu click does not give the
+  // webview: Copy Image focuses the webview it came from first.
+  const focusHost = (hostId: string) => {
+    const webview = controller.webviewFor(hostId);
+    const panel = ImageWatchPanel.current?.panel;
+    if (webview && panel?.webview === webview) panel.reveal(panel.viewColumn, false);
+    else if (webview && viewProvider.view?.webview === webview) viewProvider.view.show(false);
+  };
   for (const command of ['copyPixel', 'copyPixelWithPos', 'copyImage', 'fit', 'zoom1', 'savePng']) {
     context.subscriptions.push(vscode.commands.registerCommand(`imageWatch.ctx.${command}`, (ctx?: MenuContext) => {
       if (ctx?.hostId === undefined || ctx.viewIndex === undefined) return;
+      if (command === 'copyImage') focusHost(ctx.hostId);
       controller.broadcast({ type: 'contextCommand', command, hostId: ctx.hostId, viewIndex: ctx.viewIndex });
     }));
   }

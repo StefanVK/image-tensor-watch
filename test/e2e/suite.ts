@@ -38,7 +38,7 @@ export async function run(): Promise<void> {
   const debuggerType = process.env.IW_DEBUGGER ?? 'cppvsdbg';
   const outDir = process.env.IW_OUT ?? '';
   console.log(`Image & Tensor Watch e2e with ${debuggerType}`);
-  const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-watch'));
+  const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-tensor-watch'));
   if (!ext) throw new Error('extension not found');
   const api = (await ext.activate()) as ImageWatchApi;
   const { controller } = api;
@@ -229,7 +229,7 @@ export async function run(): Promise<void> {
         console.log(`  copy image (${label}): ${note} | clipboard: ${formats}`);
         check(`menu: copy image (${label})`, /^Copied 12×8 image/.test(note) && /Bitmap/.test(formats) && /12x8/.test(formats), `${note} | ${formats}`);
       };
-      // After a VS Code context-menu click the webview is not focused: the extension host copies.
+      // After a VS Code context-menu click the webview is not focused: the command focuses it.
       await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup');
       await copyImage('webview not focused');
       // With the webview focused the browser clipboard is used.

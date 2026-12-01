@@ -330,7 +330,6 @@ class App implements ViewHost {
   onDropItem(v: ImageView, id: string): void { this.assign(v, id); }
   onCopy(text: string): void { this.post({ type: 'copy', text }); }
   onNotify(level: 'info' | 'warning', text: string): void { this.post({ type: 'notify', level, text }); }
-  onCopyImage(name: string, dataUrl: string, width: number, height: number): void { this.post({ type: 'copyImage', name, dataUrl, width, height }); }
   labelFor(id: string): string { return this.item(id)?.expr ?? this.knownExprs.get(id) ?? id.replace(/^l:/, ''); }
 
   onSave(v: ImageView): void {

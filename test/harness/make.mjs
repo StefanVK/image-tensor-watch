@@ -231,7 +231,7 @@ window.acquireVsCodeApi = () => ({
   getState: () => PERSISTED,
   setState: () => {},
   postMessage: m => {
-    if (m.type !== 'requestImage') window.__posted.push(m.type === 'savePng' || m.type === 'copyImage' ? { type: m.type, name: m.name, png: m.dataUrl.slice(0, 22) } : m);
+    if (m.type !== 'requestImage') window.__posted.push(m.type === 'savePng' ? { type: m.type, name: m.name, png: m.dataUrl.slice(0, 22) } : m);
     if (m.type === 'ready') {
       const items = DUMP.map(d => ({ id: d.id, section: d.section, expr: d.expr, status: 'ok', info: d.info }));
       setTimeout(() => window.postMessage({ type: 'state', state: { generation: 1, debugging: true, running: false, items } }, '*'), 0);

@@ -10,7 +10,6 @@ import { readSettings, Settings, TypeRegistry } from '../debug/config';
 import { DapBackend, evaluateIn, isPythonSession, MemoryReadError, readMemory } from '../debug/dap';
 import { LocalEvalBackend } from '../core/localEval';
 import { FromWebview, HostState, ItemInfo, ItemState, Section, ToWebview } from '../protocol';
-import { copyPngToClipboard } from './clipboard';
 
 interface Item {
   id: string;
@@ -40,6 +39,8 @@ export class ImageWatchController implements vscode.Disposable {
   private debugging = false;
   private running = false;
   private readonly hosts = new Set<vscode.Webview>();
+  /** Webviews by the hostId they report in 'ready' (the webview context menu passes it). */
+  private readonly hostById = new Map<string, vscode.Webview>();
   private readonly pixelCache = new Map<string, { generation: number; promise: Promise<{ data: PixelArray; partial: boolean }> }>();
   private refreshTimer: NodeJS.Timeout | undefined;
   private refreshChain: Promise<void> = Promise.resolve();
@@ -115,7 +116,16 @@ export class ImageWatchController implements vscode.Disposable {
   attach(webview: vscode.Webview): vscode.Disposable {
     this.hosts.add(webview);
     const sub = webview.onDidReceiveMessage((m: FromWebview) => void this.onMessage(webview, m));
-    return new vscode.Disposable(() => { sub.dispose(); this.hosts.delete(webview); });
+    return new vscode.Disposable(() => {
+      sub.dispose();
+      this.hosts.delete(webview);
+      for (const [id, w] of this.hostById) if (w === webview) this.hostById.delete(id);
+    });
+  }
+
+  /** The webview that reported this hostId. */
+  webviewFor(hostId: string): vscode.Webview | undefined {
+    return this.hostById.get(hostId);
   }
 
   private post(webview: vscode.Webview | undefined, msg: ToWebview): void {
@@ -147,7 +157,7 @@ export class ImageWatchController implements vscode.Disposable {
   private async onMessage(webview: vscode.Webview, m: FromWebview): Promise<void> {
     switch (m.type) {
       case 'ready':
-        if (m.hostId) this.stats.hostIds.push(m.hostId);
+        if (m.hostId) { this.stats.hostIds.push(m.hostId); this.hostById.set(m.hostId, webview); }
         this.stats.ready++;
         this.postState(webview);
         if (this.pendingShow) { this.post(webview, { type: 'show', ...this.pendingShow }); this.pendingShow = undefined; }
@@ -162,16 +172,6 @@ export class ImageWatchController implements vscode.Disposable {
       case 'refresh': this.scheduleRefresh(0); break;
       case 'requestImage': await this.sendImage(webview, m.id, m.generation); break;
       case 'copy': await vscode.env.clipboard.writeText(m.text); break;
-      case 'copyImage': {
-        const notify = (level: 'info' | 'warning', text: string) => void this.onMessage(webview, { type: 'notify', level, text });
-        try {
-          await copyPngToClipboard(Buffer.from(m.dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
-          notify('info', `Copied ${m.width}\u00d7${m.height} image to the clipboard.`);
-        } catch (e) {
-          notify('warning', `Could not copy the image to the clipboard (${e instanceof Error ? e.message : e}). Use "Save as PNG" instead.`);
-        }
-        break;
-      }
       case 'notify':
         this.stats.notifications.push(m.text);
         if (m.level === 'warning') void vscode.window.showWarningMessage(m.text);

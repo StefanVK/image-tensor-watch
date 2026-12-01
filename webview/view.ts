@@ -83,7 +83,6 @@ export interface ViewHost {
   onSave(v: ImageView): void;
   onCopy(text: string): void;
   onNotify(level: 'info' | 'warning', text: string): void;
-  onCopyImage(name: string, dataUrl: string, width: number, height: number): void;
   labelFor(id: string): string;
   /** Identifies this webview in context-menu commands (several webviews may be open). */
   readonly hostId: string;
@@ -1218,27 +1217,30 @@ export class ImageView {
 
   /**
    * Copies the rendered image (as displayed: range, colormap, 8 bit) as PNG to the clipboard.
-   * The browser clipboard only works while this webview document has focus, which is not the case
-   * after a VS Code context-menu command; then the extension host puts it on the system clipboard.
+   * The browser clipboard only works while this webview document has focus; after a context-menu
+   * click the extension focuses the webview, so wait briefly for that.
    */
   private async copyImage(): Promise<void> {
     const c = this.renderedCanvas();
     if (!c) return;
-    const name = this.itemId ? this.host.labelFor(this.itemId) : 'image';
-    if (document.hasFocus() && navigator.clipboard?.write) {
-      try {
-        const blob = new Promise<Blob>((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error('PNG encoding failed'))), 'image/png'));
-        await Promise.race([
-          navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 2000)),
-        ]);
-        this.host.onNotify('info', `Copied ${c.width}×${c.height} image to the clipboard.`);
-        return;
-      } catch {
-        // fall through to the extension host
-      }
+    if (!document.hasFocus()) {
+      await new Promise<void>(resolve => {
+        const done = () => { clearTimeout(timer); window.removeEventListener('focus', done); resolve(); };
+        const timer = setTimeout(done, 1500);
+        window.addEventListener('focus', done);
+      });
     }
-    this.host.onCopyImage(name, c.toDataURL('image/png'), c.width, c.height);
+    try {
+      if (!navigator.clipboard?.write) throw new Error('no clipboard access');
+      const blob = new Promise<Blob>((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error('PNG encoding failed'))), 'image/png'));
+      await Promise.race([
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 2000)),
+      ]);
+      this.host.onNotify('info', `Copied ${c.width}×${c.height} image to the clipboard.`);
+    } catch (e) {
+      this.host.onNotify('warning', `Could not copy the image to the clipboard (${e instanceof Error ? e.message : e}). Click into the view and try again, or use "Save as PNG".`);
+    }
   }
 
   private valueText(v: number): string {
