@@ -2,7 +2,7 @@
   "name": "image-tensor-watch",
   "displayName": "Image & Tensor Watch",
   "description": "Image Watch-style viewer for images and tensors while debugging C++ and Python: OpenCV cv::Mat, your own types via natvis, libtorch / PyTorch tensors, linked views, pixel values when zoomed in.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "StefanVK",
   "license": "MIT",
   "repository": {
