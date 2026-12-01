@@ -22,22 +22,26 @@ mkdirSync(outDir, { recursive: true });
 const id = expr => dump.find(d => d.expr === expr)?.id;
 const scenarios = {
   grid: {
+    errorItem: true,
     layout: '4', linked: false,
     views: [{ itemId: id('bgr') }, { itemId: id('ramp'), opts: { rangeMode: 'auto', channel: -1, colormap: 'viridis' } }, { itemId: id('frame') }, { itemId: id('mat'), opts: { rangeMode: 'auto', channel: -1, colormap: 'gray' } }],
   },
   zoom: {
+    errorItem: true,
     layout: '2h', linked: true,
     views: [{ itemId: id('bgr'), viewport: { cx: 6, cy: 4, scale: 64 } }, { itemId: id('gray'), viewport: { cx: 6, cy: 4, scale: 64 } }],
     hover: { view: 0, x: 0.45, y: 0.5 },
   },
   // Right-click a pixel and run the context-menu commands (checked by test/harness/menu-check.mjs).
   menu: {
+    errorItem: true,
     layout: '2h', linked: true,
     views: [{ itemId: id('bgr'), viewport: { cx: 6, cy: 4, scale: 64 } }, { itemId: id('gray'), viewport: { cx: 6, cy: 4, scale: 64 } }],
     hover: { view: 0, x: 0.45, y: 0.5 },
     menuTest: true,
   },
   float: {
+    errorItem: true,
     layout: '2v', linked: false,
     views: [
       { itemId: id('tensor'), viewport: { cx: 3, cy: 2.5, scale: 58 } },
@@ -125,6 +129,8 @@ for (const [name, sc] of Object.entries(scenarios)) {
 const DUMP = ${JSON.stringify(dump)};
 const PERSISTED = ${JSON.stringify(persisted)};
 const HOVER = ${JSON.stringify(sc.hover ?? null)};
+// A failed watch expression in the list (shows error styling); the tensor scenarios leave it out.
+const ERROR_ITEM = ${JSON.stringify(!!sc.errorItem)};
 const MENU_TEST = ${JSON.stringify(!!sc.menuTest)};
 const ACTIONS = ${JSON.stringify(sc.actions ?? null)};
 window.__posted = [];
@@ -136,7 +142,7 @@ window.acquireVsCodeApi = () => ({
     if (m.type !== 'requestImage') window.__posted.push(m.type === 'savePng' || m.type === 'copyImage' ? { type: m.type, name: m.name, png: m.dataUrl.slice(0, 22) } : m);
     if (m.type === 'ready') {
       const items = DUMP.map(d => ({ id: d.id, section: d.section, expr: d.expr, status: 'ok', info: d.info }));
-      items.unshift({ id: 'w:1', section: 'watch', expr: '@mem(raw, FLOAT64, 1, rawW, rawH)', status: 'error', error: 'identifier "raw" is undefined' });
+      if (ERROR_ITEM) items.unshift({ id: 'w:1', section: 'watch', expr: '@mem(raw, FLOAT64, 1, rawW, rawH)', status: 'error', error: 'identifier "raw" is undefined' });
       setTimeout(() => window.postMessage({ type: 'state', state: { generation: 1, debugging: true, running: false, items } }, '*'), 0);
     } else if (m.type === 'requestImage') {
       const d = DUMP.find(x => x.id === m.id);
