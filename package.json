@@ -7,12 +7,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/StefanVK/image-watch-vscode.git"
+    "url": "https://github.com/StefanVK/image-tensor-watch.git"
   },
   "bugs": {
-    "url": "https://github.com/StefanVK/image-watch-vscode/issues"
+    "url": "https://github.com/StefanVK/image-tensor-watch/issues"
   },
-  "homepage": "https://github.com/StefanVK/image-watch-vscode#readme",
+  "homepage": "https://github.com/StefanVK/image-tensor-watch#readme",
   "engines": {
     "vscode": "^1.90.0"
   },
