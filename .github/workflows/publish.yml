@@ -1,0 +1,68 @@
+# Publishes the extension when a version tag is pushed:
+#   bump "version" in package.json, commit, then  git tag v0.1.1 && git push origin v0.1.1
+# Run it by hand (Actions -> Publish -> Run workflow) to build and test without publishing.
+#
+# Secrets: VSCE_PAT (Azure DevOps token, scope Marketplace -> Manage, all accessible organizations).
+# Optional: OVSX_PAT (open-vsx.org token); the Open VSX step is skipped without it.
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write # GitHub release with the .vsix
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      VSIX: image-tensor-watch.vsix
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Tag matches package.json version
+        if: env.IS_TAG == 'true'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Package
+        run: npx vsce package --no-dependencies --out "$VSIX"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: ${{ env.VSIX }}
+
+      - name: Publish to the VS Code Marketplace
+        if: env.IS_TAG == 'true'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx vsce publish --no-dependencies --packagePath "$VSIX"
+
+      - name: Publish to Open VSX
+        if: env.IS_TAG == 'true' && env.OVSX_PAT != ''
+        run: npx --yes ovsx publish "$VSIX" --pat "$OVSX_PAT"
+
+      - name: GitHub release
+        if: env.IS_TAG == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$VSIX" --title "$GITHUB_REF_NAME" --generate-notes
