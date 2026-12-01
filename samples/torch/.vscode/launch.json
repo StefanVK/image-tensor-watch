@@ -1,0 +1,30 @@
+{
+  // The torch DLLs must be found at run time: PATH gets the libtorch lib folder and, for a conda
+  // pip install, the environment's Library\bin (libiomp5md.dll). Keep in line with tasks.json.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "demo_torch (cppvsdbg)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/demo_torch.exe",
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        { "name": "PATH", "value": "${userHome}\\miniconda3\\envs\\yolo2\\Lib\\site-packages\\torch\\lib;${userHome}\\miniconda3\\envs\\yolo2\\Library\\bin;${env:PATH}" }
+      ],
+      "console": "internalConsole",
+      "preLaunchTask": "build demo_torch"
+    },
+    {
+      "name": "demo_torch (CodeLLDB)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/demo_torch.exe",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PATH": "${userHome}\\miniconda3\\envs\\yolo2\\Lib\\site-packages\\torch\\lib;${userHome}\\miniconda3\\envs\\yolo2\\Library\\bin;${env:PATH}"
+      },
+      "preLaunchTask": "build demo_torch"
+    }
+  ]
+}

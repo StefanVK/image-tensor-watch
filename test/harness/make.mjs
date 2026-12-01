@@ -13,7 +13,9 @@ if (!dumpFile) throw new Error('run the e2e suite first (npm run test:e2e)');
 const dump = JSON.parse(readFileSync(dumpFile, 'utf8'));
 // Tensors from the libtorch e2e suite (IW_SUITE=torch), if it ran.
 const torchDump = ['dump-torch-cppvsdbg.json', 'dump-torch-lldb.json'].map(f => join(root, 'out', 'e2e', f)).find(existsSync);
-if (torchDump) dump.push(...JSON.parse(readFileSync(torchDump, 'utf8')));
+const torchItems = torchDump ? JSON.parse(readFileSync(torchDump, 'utf8')) : [];
+dump.push(...torchItems);
+const torchIds = new Set(torchItems.map(d => d.id));
 const js = readFileSync(join(root, 'dist', 'webview.js'), 'utf8');
 const css = readFileSync(join(root, 'media', 'webview.css'), 'utf8');
 const outDir = join(root, 'out', 'harness');
@@ -22,26 +24,22 @@ mkdirSync(outDir, { recursive: true });
 const id = expr => dump.find(d => d.expr === expr)?.id;
 const scenarios = {
   grid: {
-    errorItem: true,
     layout: '4', linked: false,
     views: [{ itemId: id('bgr') }, { itemId: id('ramp'), opts: { rangeMode: 'auto', channel: -1, colormap: 'viridis' } }, { itemId: id('frame') }, { itemId: id('mat'), opts: { rangeMode: 'auto', channel: -1, colormap: 'gray' } }],
   },
   zoom: {
-    errorItem: true,
     layout: '2h', linked: true,
     views: [{ itemId: id('bgr'), viewport: { cx: 6, cy: 4, scale: 64 } }, { itemId: id('gray'), viewport: { cx: 6, cy: 4, scale: 64 } }],
     hover: { view: 0, x: 0.45, y: 0.5 },
   },
   // Right-click a pixel and run the context-menu commands (checked by test/harness/menu-check.mjs).
   menu: {
-    errorItem: true,
     layout: '2h', linked: true,
     views: [{ itemId: id('bgr'), viewport: { cx: 6, cy: 4, scale: 64 } }, { itemId: id('gray'), viewport: { cx: 6, cy: 4, scale: 64 } }],
     hover: { view: 0, x: 0.45, y: 0.5 },
     menuTest: true,
   },
   float: {
-    errorItem: true,
     layout: '2v', linked: false,
     views: [
       { itemId: id('tensor'), viewport: { cx: 3, cy: 2.5, scale: 58 } },
@@ -53,15 +51,18 @@ const scenarios = {
 if (torchDump) {
   Object.assign(scenarios, {
     tensor: {
+      torch: 'only', // screenshots: the libtorch sample's locals only
       layout: '2h', linked: false,
       views: [{ itemId: id('chw'), opts: { colormap: 'viridis' }, slice: { shape: [8, 48, 64], index: [5, 0, 0], active: 0, channelsLast: false } }, { itemId: id('hwc_u8') }],
       hover: { view: 0, x: 0.5, y: 0.5 },
     },
     'tensor-nchw': {
+      torch: 'only', // screenshots: the libtorch sample's locals only
       layout: '2h', linked: false,
       views: [{ itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [1, 2, 0, 0], active: 1, channelsLast: false }, viewport: { cx: 4, cy: 3, scale: 70 } }, { itemId: id('big5'), opts: { colormap: 'turbo' } }],
     },
     tiles: {
+      torch: 'only', // screenshots: the libtorch sample's locals only
       layout: '2h', linked: true,
       views: [
         { itemId: id('feat'), opts: { colormap: 'viridis' }, slice: { shape: [64, 32, 32], index: [13, 0, 0], active: 0, channelsLast: false, tiles: true } },
@@ -71,6 +72,7 @@ if (torchDump) {
     },
     // Tile view interaction, checked by test/harness/tensor-check.mjs.
     'tile-actions': {
+      torch: true,
       layout: '1', linked: true,
       views: [{ itemId: id('feat') }],
       actions: [
@@ -84,6 +86,7 @@ if (torchDump) {
     },
     // Tiles along dim 1 of nchw: the dim-0 slider only changes the fixed index.
     'tile-nchw-actions': {
+      torch: true,
       layout: '1', linked: true,
       views: [{ itemId: id('nchw'), slice: { shape: [2, 4, 24, 32], index: [0, 2, 0, 0], active: 1, channelsLast: false, tiles: true } }],
       actions: [
@@ -94,6 +97,7 @@ if (torchDump) {
     },
     // Wheel / key / slider interaction, checked by test/harness/tensor-check.mjs.
     'tensor-actions': {
+      torch: true,
       layout: '2h', linked: false,
       views: [{ itemId: id('nchw') }, { itemId: id('hwc_u8') }],
       actions: [
@@ -126,11 +130,9 @@ for (const [name, sc] of Object.entries(scenarios)) {
     views: sc.views.map(v => ({ itemId: v.itemId, opts: { rangeMode: 'type', channel: -1, colormap: 'gray', ...(v.opts ?? {}) }, viewport: v.viewport, slice: v.slice })),
   };
   const mock = `
-const DUMP = ${JSON.stringify(dump)};
+const DUMP = ${JSON.stringify(dump.filter(d => (torchIds.has(d.id) ? !!sc.torch : sc.torch !== 'only')))};
 const PERSISTED = ${JSON.stringify(persisted)};
 const HOVER = ${JSON.stringify(sc.hover ?? null)};
-// A failed watch expression in the list (shows error styling); the tensor scenarios leave it out.
-const ERROR_ITEM = ${JSON.stringify(!!sc.errorItem)};
 const MENU_TEST = ${JSON.stringify(!!sc.menuTest)};
 const ACTIONS = ${JSON.stringify(sc.actions ?? null)};
 window.__posted = [];
@@ -142,7 +144,6 @@ window.acquireVsCodeApi = () => ({
     if (m.type !== 'requestImage') window.__posted.push(m.type === 'savePng' || m.type === 'copyImage' ? { type: m.type, name: m.name, png: m.dataUrl.slice(0, 22) } : m);
     if (m.type === 'ready') {
       const items = DUMP.map(d => ({ id: d.id, section: d.section, expr: d.expr, status: 'ok', info: d.info }));
-      if (ERROR_ITEM) items.unshift({ id: 'w:1', section: 'watch', expr: '@mem(raw, FLOAT64, 1, rawW, rawH)', status: 'error', error: 'identifier "raw" is undefined' });
       setTimeout(() => window.postMessage({ type: 'state', state: { generation: 1, debugging: true, running: false, items } }, '*'), 0);
     } else if (m.type === 'requestImage') {
       const d = DUMP.find(x => x.id === m.id);

@@ -51,7 +51,11 @@ npm run package        # -> image-watch-0.1.0.vsix
 code --install-extension image-watch-0.1.0.vsix
 ```
 
-Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)").
+Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)", or the *torch* /
+*torch_py* workspace for the libtorch and PyTorch samples). Each sample has its own
+`.vscode/launch.json`; the torch ones assume torch in the conda env
+`~/miniconda3/envs/yolo2` — adjust `LIBTORCH` in `samples/torch/.vscode/tasks.json`, the `PATH`
+in its `launch.json`, and `python` in `samples/torch_py/.vscode/launch.json` to your install.
 
 ## Use
 
@@ -219,6 +223,8 @@ node out/test/e2e/run.js lldb      # same with CodeLLDB
 set IW_WORKSPACE=torch& set IW_SUITE=torch& node out/test/e2e/run.js cppvsdbg|lldb
 # Python (samples/torch_py; IW_PYTHON = python.exe with torch):
 set IW_WORKSPACE=torch_py& set IW_SUITE=python& node out/test/e2e/run.js debugpy
+# a sample's own launch.json configuration (build task, PATH, interpreter):
+set IW_WORKSPACE=torch& set IW_SUITE=launch& set IW_LAUNCH=demo_torch (cppvsdbg)& set IW_SOURCE=demo_torch.cpp& set IW_EXPECT=chw& node out/test/e2e/run.js cppvsdbg
 node test/harness/make.mjs && node test/harness/shoot.mjs   # webview screenshots from e2e data
 node test/harness/menu-check.mjs   # context menu, webview side
 node test/harness/tensor-check.mjs # tensor slicing and tiles, webview side (after the libtorch e2e)

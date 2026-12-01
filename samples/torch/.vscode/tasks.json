@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build demo_torch",
+      "type": "process",
+      "command": "${workspaceFolder}/build.cmd",
+      "options": {
+        // libtorch to build against: a libtorch download or a pip torch package directory.
+        // Adjust to your install (or remove this line and set LIBTORCH in your environment).
+        "env": { "LIBTORCH": "${userHome}\\miniconda3\\envs\\yolo2\\Lib\\site-packages\\torch" }
+      },
+      "problemMatcher": ["$msCompile"],
+      "group": { "kind": "build", "isDefault": true }
+    }
+  ]
+}

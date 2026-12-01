@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "demo.py (debugpy)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/demo.py",
+      "cwd": "${workspaceFolder}",
+      // A Python with torch (and numpy). Adjust, or remove to use the interpreter selected in VS Code.
+      "python": "${userHome}\\miniconda3\\envs\\yolo2\\python.exe",
+      "console": "internalConsole",
+      "justMyCode": true
+    }
+  ]
+}

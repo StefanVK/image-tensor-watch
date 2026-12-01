@@ -4,6 +4,14 @@ rem LIBTORCH: a libtorch directory (include\, lib\) -- a pip torch package direc
 rem If unset, it is taken from the "torch" module of the python on PATH.
 setlocal
 cd /d "%~dp0"
+rem Skip when build\demo_torch.exe is newer than the source (compiling against libtorch is slow).
+if not exist build\demo_torch.exe goto needbuild
+powershell -NoProfile -Command "exit [int]((Get-Item demo_torch.cpp).LastWriteTime -gt (Get-Item build\demo_torch.exe).LastWriteTime)"
+if not errorlevel 1 (
+  echo build\demo_torch.exe is up to date
+  exit /b 0
+)
+:needbuild
 if defined LIBTORCH goto havetorch
 for /f "usebackq tokens=*" %%i in (`python -c "import torch,os;print(os.path.dirname(torch.__file__))"`) do set "LIBTORCH=%%i"
 if not defined LIBTORCH (
