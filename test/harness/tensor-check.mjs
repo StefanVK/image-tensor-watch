@@ -89,3 +89,14 @@ assert.equal(Number(nh[1]), 1);
 const want = Number(nh[1]) * 1000000 + Number(nh[2]) * 10000 + Number(nh[3]) * 100 + Number(nh[4]);
 assert.ok(Math.abs(Number(nh[5]) - want) <= want * 1e-3, `${nh[5]} vs ${want}`);
 console.log('tiles with other dimensions: ok');
+
+// Zoomed-in tiles: the dim-0 slider (the tiled dimension) selects tile 30 and stays in the tile view.
+at = run('tiles-zoom');
+assert.equal(at('tiles zoomed in')[0].tiles, true);
+// (the zoom in the status bar is refreshed on redraw / hover)
+assert.ok(Number(at('hover')[0].right.match(/([\d.]+)%$/)[1]) > 1000, at('hover')[0].right);
+assert.equal(at('slider to 30')[0].tiles, true);
+assert.match(at('slider to 30')[0].title, /\[30, :, :\]$/);
+// The tile under the view center after scrolling to it is tile 30.
+assert.match(at('hover')[0].status, /^\[30, \d+, \d+\] {2}-?[\d.]+$/);
+console.log('zoomed tiles: ok');

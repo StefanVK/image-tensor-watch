@@ -139,7 +139,7 @@ export class ImageView {
   private readonly tileBtn: HTMLButtonElement;
   /** Tile view scroll offset (CSS px) and tile scale (screen px per element; 0 = fit). */
   private tileView = { scroll: 0, scale: 0 };
-  private tileCache: { key: string; bitmaps: Map<number, HTMLCanvasElement> } | undefined;
+  private tileCache: { key: string; bitmaps: Map<number, { canvas: HTMLCanvasElement; rgba: Uint8ClampedArray }> } | undefined;
   private tileLayoutCache: { key: string; layout: TileLayout } | undefined;
   /** Hovered tile and element in it. */
   private tileHover: { k: number; x: number; y: number } | undefined;
@@ -386,7 +386,8 @@ export class ImageView {
     if (!L) return;
     const top = Math.floor(k / L.cols) * L.pitchY + TILE_GAP;
     const H = this.size().h;
-    if (top < this.tileView.scroll) this.tileView.scroll = top - TILE_GAP;
+    // A tile taller than the view is shown from its top (index label, first rows).
+    if (top < this.tileView.scroll || L.th + 2 * TILE_GAP > H) this.tileView.scroll = top - TILE_GAP;
     else if (top + L.th > this.tileView.scroll + H) this.tileView.scroll = top + L.th + TILE_GAP - H;
     this.clampTileScroll(L);
   }
@@ -415,25 +416,26 @@ export class ImageView {
    * Cached (bounded) until data, options or the fixed indices change; undefined when not cached and
    * `budget.px` (elements this frame may still render) is used up.
    */
-  private tileBitmap(k: number, step: number, budget: { px: number }): HTMLCanvasElement | undefined {
+  private tileBitmap(k: number, step: number, budget: { px: number }): { canvas: HTMLCanvasElement; rgba: Uint8ClampedArray } | undefined {
     const img = this.image!;
     const s = this.slice;
     const fixed = s.index.map((v, d) => (d === s.active ? '*' : v)).join(',');
     const key = `${img.id}|${img.generation}|${JSON.stringify(this.opts)}|${s.channelsLast}|${s.active}|${fixed}|${step}`;
     if (this.tileCache?.key !== key) this.tileCache = { key, bitmaps: new Map() };
     const cache = this.tileCache.bitmaps;
-    let cv = cache.get(k);
-    if (cv) { cache.delete(k); cache.set(k, cv); return cv; } // most recently used last
+    const hit = cache.get(k);
+    if (hit) { cache.delete(k); cache.set(k, hit); return hit; } // most recently used last
     if (budget.px <= 0) return undefined;
     const fr = this.frameAt(this.tileIndex(k));
     const p = step > 1 ? subsample(fr.packed, step) : fr.packed;
     budget.px -= p.width * p.height;
     const rgba = renderRgba(p, this.currentRange(), { ...this.opts, format: fr.format, imageRange: img.info.range });
-    cv = el('canvas', { width: String(p.width), height: String(p.height) });
-    cv.getContext('2d')!.putImageData(new ImageData(rgba, p.width, p.height), 0, 0);
-    cache.set(k, cv);
+    const canvas = el('canvas', { width: String(p.width), height: String(p.height) });
+    canvas.getContext('2d')!.putImageData(new ImageData(rgba, p.width, p.height), 0, 0);
+    const entry = { canvas, rgba };
+    cache.set(k, entry);
     if (cache.size > TILE_CACHE_MAX) cache.delete(cache.keys().next().value as number);
-    return cv;
+    return entry;
   }
 
   private drawTiles(): void {
@@ -461,8 +463,27 @@ export class ImageView {
         if (k >= L.n) break;
         const x = L.x0 + col * L.pitchX, y = TILE_GAP + row * L.pitchY - this.tileView.scroll;
         const bm = this.tileBitmap(k, step, budget);
-        if (bm) ctx.drawImage(bm, x, y, L.tw, L.th);
-        else pending = true;
+        if (bm) {
+          ctx.drawImage(bm.canvas, x, y, L.tw, L.th);
+          if (step === 1 && L.scale >= 12) {
+            // Zoomed in: grid and values of the visible elements, as in the single view.
+            const { w: W } = this.size();
+            const ex0 = Math.max(0, Math.floor(-x / L.scale)), ey0 = Math.max(0, Math.floor(-y / L.scale));
+            const ex1 = Math.min(bm.canvas.width, Math.ceil((W - x) / L.scale)), ey1 = Math.min(bm.canvas.height, Math.ceil((H - y) / L.scale));
+            if (ex1 > ex0 && ey1 > ey0) {
+              this.drawGrid({ x, y }, L.scale, ex0, ey0, ex1, ey1);
+              this.drawPixelValues(this.frameAt(this.tileIndex(k)), bm.rgba, ex0, ey0, ex1, ey1, { x, y }, L.scale);
+              ctx.font = `11px ${this.fontFamily}`;
+              ctx.textAlign = 'left';
+              ctx.textBaseline = 'top';
+            }
+          }
+        } else pending = true;
+        if (this.tileHover?.k === k && L.scale >= 3) {
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = '#ffcc00';
+          ctx.strokeRect(x + this.tileHover.x * L.scale, y + this.tileHover.y * L.scale, L.scale, L.scale);
+        }
         const hot = this.tileHover?.k === k;
         ctx.lineWidth = k === sel || hot ? 2 : 1;
         ctx.strokeStyle = k === sel ? getComputedStyle(this.el).getPropertyValue('--iw-accent').trim() || '#007fd4' : hot ? '#ffcc00' : 'rgba(128,128,128,0.6)';
@@ -528,6 +549,7 @@ export class ImageView {
     const k = Math.min(n - 1, Math.max(0, (this.slice.index[axis] ?? 0) + delta));
     if (k === this.slice.index[axis]) return false;
     this.slice.index[axis] = k;
+    if (axis === this.slice.active && this.tilesOn()) this.scrollToTile(k);
     this.sliceChanged();
     return true;
   }
@@ -535,6 +557,8 @@ export class ImageView {
   private setAxisIndex(axis: number, k: number): void {
     if (this.slice.index[axis] === k) return;
     this.slice.index[axis] = k;
+    // Tile view: the tile of the tiled dimension's index is scrolled into view.
+    if (axis === this.slice.active && this.tilesOn()) this.scrollToTile(k);
     this.sliceChanged();
   }
 
@@ -1104,15 +1128,8 @@ export class ImageView {
     const x0 = Math.max(0, Math.floor(tl.x)), y0 = Math.max(0, Math.floor(tl.y));
     const x1 = Math.min(iw, Math.ceil(br.x)), y1 = Math.min(ih, Math.ceil(br.y));
 
-    if (v.scale >= 12 && (x1 - x0) * (y1 - y0) < 200000) {
-      ctx.beginPath();
-      for (let x = x0; x <= x1; x++) { const sx = Math.round((o.x + x * v.scale) * dpr) / dpr + 0.5 / dpr; ctx.moveTo(sx, o.y + y0 * v.scale); ctx.lineTo(sx, o.y + y1 * v.scale); }
-      for (let y = y0; y <= y1; y++) { const sy = Math.round((o.y + y * v.scale) * dpr) / dpr + 0.5 / dpr; ctx.moveTo(o.x + x0 * v.scale, sy); ctx.lineTo(o.x + x1 * v.scale, sy); }
-      ctx.strokeStyle = 'rgba(128,128,128,0.35)';
-      ctx.stroke();
-    }
-
-    this.drawPixelValues(bm.rgba, x0, y0, x1, y1, o);
+    this.drawGrid(o, v.scale, x0, y0, x1, y1);
+    this.drawPixelValues(this.currentFrame(), bm.rgba, x0, y0, x1, y1, o, v.scale);
 
     if (this.hover) {
       const p = this.toScreen(this.hover.x, this.hover.y);
@@ -1125,11 +1142,23 @@ export class ImageView {
     this.updateStatus();
   }
 
-  private drawPixelValues(rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, o: { x: number; y: number }): void {
+  /** Pixel grid over elements [x0, x1) x [y0, y1) of an image drawn at `o` with `s` px per element. */
+  private drawGrid(o: { x: number; y: number }, s: number, x0: number, y0: number, x1: number, y1: number): void {
+    if (s < 12 || (x1 - x0) * (y1 - y0) >= 200000) return;
+    const ctx = this.ctx;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.beginPath();
+    for (let x = x0; x <= x1; x++) { const sx = Math.round((o.x + x * s) * dpr) / dpr + 0.5 / dpr; ctx.moveTo(sx, o.y + y0 * s); ctx.lineTo(sx, o.y + y1 * s); }
+    for (let y = y0; y <= y1; y++) { const sy = Math.round((o.y + y * s) * dpr) / dpr + 0.5 / dpr; ctx.moveTo(o.x + x0 * s, sy); ctx.lineTo(o.x + x1 * s, sy); }
+    ctx.lineWidth = 1 / dpr;
+    ctx.strokeStyle = 'rgba(128,128,128,0.35)';
+    ctx.stroke();
+  }
+
+  /** Values of elements [x0, x1) x [y0, y1) of `fr` (rendered as `rgba`) drawn at `o` with `s` px per element. */
+  private drawPixelValues(fr: Frame, rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, o: { x: number; y: number }, s: number): void {
     const img = this.image!;
-    const fr = this.currentFrame();
     const fp = fr.packed;
-    const s = this.viewport.scale;
     const nc = fp.channels;
     const chans = this.opts.channel >= 0 ? [this.opts.channel] : Array.from({ length: Math.min(nc, 4) }, (_, k) => k);
     const lines = chans.length;

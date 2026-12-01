@@ -94,6 +94,18 @@ if (torchDump) {
         { clickItem: 'depth' }, { snap: 'switched to an image' },
       ],
     },
+    // Zoomed-in tiles show values; the tiled dimension's slider scrolls its tile into view.
+    'tiles-zoom': {
+      torch: 'only',
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat'), opts: { colormap: 'viridis' } }],
+      actions: [
+        { click: 'button[title^="Show all slices"]', view: 0 },
+        { key: '+', view: 0 }, { key: '+', view: 0 }, { key: '+', view: 0 }, { snap: 'tiles zoomed in' },
+        { wheel: 'dim0', view: 0, deltaY: 100, times: 30 }, { snap: 'slider to 30' },
+        { hover: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'hover' },
+      ],
+    },
     // Tiles along dim 1 of nchw: the dim-0 slider only changes the fixed index.
     'tile-nchw-actions': {
       torch: true,
