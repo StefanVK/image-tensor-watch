@@ -2,7 +2,9 @@
 #   bump "version" in package.json, commit, then  git tag v0.1.1 && git push origin v0.1.1
 # Run it by hand (Actions -> Publish -> Run workflow) to build and test without publishing.
 #
-# Secrets: VSCE_PAT (Azure DevOps token, scope Marketplace -> Manage, all accessible organizations).
+# Marketplace: Trusted Publishing (OIDC), no secret. Needs a policy on
+#   https://marketplace.visualstudio.com/manage/publishers/StefanVK -> Trusted Publishing:
+#   owner StefanVK, repository image-tensor-watch, workflow publish.yml, no environment.
 # Optional: OVSX_PAT (open-vsx.org token); the Open VSX step is skipped without it.
 name: Publish
 
@@ -13,6 +15,7 @@ on:
 
 permissions:
   contents: write # GitHub release with the .vsix
+  id-token: write # OIDC token for Marketplace Trusted Publishing
 
 jobs:
   publish:
@@ -53,9 +56,8 @@ jobs:
 
       - name: Publish to the VS Code Marketplace
         if: env.IS_TAG == 'true'
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx vsce publish --no-dependencies --packagePath "$VSIX"
+        # --oidc needs a newer vsce than the devDependency (kept at 2.x for local Node 18).
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "$VSIX"
 
       - name: Publish to Open VSX
         if: env.IS_TAG == 'true' && env.OVSX_PAT != ''
