@@ -82,6 +82,7 @@ if (torchDump) {
     },
     // 3-D view (branch tensor-3d).
     stack3d: {
+      torch: 'only', // screenshots: the libtorch sample's locals only
       layout: '2h', linked: false,
       views: [
         { itemId: id('feat'), opts: { rangeMode: 'auto', colormap: 'turbo' }, slice: { shape: [64, 32, 32], index: [20, 0, 0], active: 0, channelsLast: false, view3d: true, defaultsApplied: true } },
@@ -89,6 +90,7 @@ if (torchDump) {
       ],
     },
     'stack3d-actions': {
+      torch: true,
       layout: '1', linked: true,
       views: [{ itemId: id('feat') }],
       actions: [
