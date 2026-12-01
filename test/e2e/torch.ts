@@ -37,7 +37,7 @@ const pattern = (n: number, c: number, y: number, x: number) => n * 1000000 + c 
 export async function run(): Promise<void> {
   const debuggerType = process.env.IW_DEBUGGER ?? 'cppvsdbg';
   console.log(`Image & Tensor Watch libtorch e2e with ${debuggerType}`);
-  const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-watch'));
+  const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-tensor-watch'));
   if (!ext) throw new Error('extension not found');
   const { controller } = (await ext.activate()) as ImageWatchApi;
 

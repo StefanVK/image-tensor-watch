@@ -10,7 +10,7 @@ export async function run(): Promise<void> {
   const name = process.env.IW_LAUNCH ?? '';
   const expect = process.env.IW_EXPECT ?? '';
   console.log(`launch.json check: "${name}"`);
-  const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-watch'));
+  const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-tensor-watch'));
   if (!ext) throw new Error('extension not found');
   const { controller } = (await ext.activate()) as ImageWatchApi;
   const folder = vscode.workspace.workspaceFolders![0];
