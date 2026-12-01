@@ -43,8 +43,13 @@ export class Stack3D {
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + dy * 0.01));
   }
 
+  /** Screen pixels per element at zoom 1 (the stack fits the canvas). */
+  fitScale(src: StackSource, opts: StackOptions, W: number, H: number): number {
+    return this.projection(src, opts, W, H, 1).s;
+  }
+
   /** Projection of the stack for a canvas of W x H CSS pixels. */
-  private projection(src: StackSource, opts: StackOptions, W: number, H: number) {
+  private projection(src: StackSource, opts: StackOptions, W: number, H: number, zoom = this.zoom) {
     const { width: w, height: h, n } = src;
     const D = Math.max(w, h) * opts.depth;
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
@@ -59,7 +64,7 @@ export class Stack3D {
       bw = Math.max(bw, Math.abs(p.x));
       bh = Math.max(bh, Math.abs(p.y));
     }
-    const s = 0.92 * Math.min(W / (2 * bw || 1), H / (2 * bh || 1)) * this.zoom;
+    const s = 0.92 * Math.min(W / (2 * bw || 1), H / (2 * bh || 1)) * zoom;
     const zOf = (k: number) => (n > 1 ? (k / (n - 1)) * D : D / 2);
     const screen = (x: number, y: number, z: number) => { const p = raw(x, y, z); return { x: W / 2 + s * p.x, y: H / 2 + s * p.y }; };
     return { s, D, cy, sy, cp, sp, zOf, raw, screen };

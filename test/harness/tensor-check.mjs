@@ -135,3 +135,12 @@ assert.equal(at('tiles replace 3d')[0].tiles, true);
 assert.equal(at('3d esc')[0].stack, false);
 assert.equal(at('3d esc')[0].tiles, false);
 console.log('3-D view: ok');
+
+// Tiles -> 3D -> Tiles: the zoom is kept (3D shows the same screen size per element).
+at = run('mode-zoom');
+const pct = v => Number(v.right.match(/([\d.]+)%/)[1]);
+assert.equal(at('tiles zoomed')[0].tiles, true);
+assert.equal(at('3d')[0].stack, true);
+assert.equal(at('tiles again')[0].tiles, true);
+assert.ok(Math.abs(pct(at('tiles again')[0]) / pct(at('tiles zoomed')[0]) - 1) <= 0.01, `${at('tiles zoomed')[0].right} vs ${at('tiles again')[0].right}`);
+console.log('mode switch keeps zoom: ok');

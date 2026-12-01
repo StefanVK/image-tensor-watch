@@ -4,7 +4,7 @@ import { cellFormats, ChannelStats, ColormapName, computeStats, DisplayOptions, 
 import { canChannelsLast, defaultChannelsLast, sliceGeometry, SliceGeometry, sliceOffset } from '../src/core/tensor';
 import type { ItemInfo } from '../src/protocol';
 import { button, el, select } from './dom';
-import { DEFAULT_STACK, Stack3D, StackOptions } from './stack3d';
+import { DEFAULT_STACK, Stack3D, StackOptions, StackSource } from './stack3d';
 
 export interface LoadedImage {
   id: string;
@@ -233,10 +233,11 @@ export class ImageView {
     const changedItem = id !== this.itemId;
     this.itemId = id;
     if (changedItem) {
-      // The view mode (single image / tiles) stays; slice, zoom and scroll start fresh.
-      this.slice = { shape: [], index: [], active: -1, channelsLast: false, tiles: this.slice.tiles };
+      // The view mode (single image / tiles / 3-D) stays; slice, zoom, scroll and rotation start fresh.
+      this.slice = { shape: [], index: [], active: -1, channelsLast: false, tiles: this.slice.tiles, view3d: this.slice.view3d };
       this.tileView = { scroll: 0, scale: 0 };
       this.tileHover = undefined;
+      this.stack.reset();
       // The auto range a tensor switched on does not carry over to the next item.
       if (this.opts.autoForTensor) { this.opts.rangeMode = 'type'; this.opts.autoForTensor = false; }
     }
@@ -363,8 +364,16 @@ export class ImageView {
 
   set3D(on: boolean): void {
     if (!!this.slice.view3d === on) return;
+    const fromTiles = on ? this.tileLayout()?.scale : undefined;
     this.slice.view3d = on;
-    if (on) { this.slice.tiles = false; this.stack.reset(); }
+    if (on) this.slice.tiles = false;
+    if (fromTiles) {
+      // Same screen size per element as the tiles had (canvas size with the 3-D controls shown).
+      this.syncControls();
+      const { w, h } = this.size();
+      const fit = this.stack.fitScale(this.stackSource(), this.stackOpts, w, h);
+      if (fit > 0) this.stack.zoom = clamp(fromTiles / fit, 0.1, 50);
+    }
     this.tileHover = undefined;
     this.hover = undefined;
     this.host.onHover(this, undefined);
@@ -425,16 +434,20 @@ export class ImageView {
     return cv;
   }
 
-  private drawStack(): void {
-    const dpr = window.devicePixelRatio || 1;
-    const { w, h } = this.size();
+  private stackSource(): StackSource {
     const fp = this.currentFrame().packed;
-    const accent = getComputedStyle(this.el).getPropertyValue('--iw-accent').trim() || '#007fd4';
-    const pending = this.stack.draw(this.ctx, dpr, w, h, {
+    return {
       n: this.slice.shape[this.slice.active], width: fp.width, height: fp.height,
       current: this.slice.index[this.slice.active] ?? 0,
       bitmap: (k, step, budget) => this.stackBitmap(k, step, budget),
-    }, this.stackOpts, accent);
+    };
+  }
+
+  private drawStack(): void {
+    const dpr = window.devicePixelRatio || 1;
+    const { w, h } = this.size();
+    const accent = getComputedStyle(this.el).getPropertyValue('--iw-accent').trim() || '#007fd4';
+    const pending = this.stack.draw(this.ctx, dpr, w, h, this.stackSource(), this.stackOpts, accent);
     if (pending) this.requestDraw();
   }
 
@@ -445,9 +458,15 @@ export class ImageView {
 
   setTiles(on: boolean): void {
     if (!!this.slice.tiles === on) return;
+    let from3D: number | undefined;
+    if (on && this.stackOn()) {
+      const { w, h } = this.size();
+      from3D = this.stack.fitScale(this.stackSource(), this.stackOpts, w, h) * this.stack.zoom;
+    }
     this.slice.tiles = on;
     if (on) this.slice.view3d = false;
-    this.tileView = { scroll: 0, scale: 0 };
+    // The tile size is kept while switching modes (from 3D: the same screen size per element).
+    if (from3D) this.tileView.scale = clamp(from3D, 4 / Math.max(this.currentFrame().packed.width, 1), MAX_SCALE);
     this.tileHover = undefined;
     this.hover = undefined;
     this.host.onHover(this, undefined);

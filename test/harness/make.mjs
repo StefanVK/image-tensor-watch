@@ -100,6 +100,18 @@ if (torchDump) {
         { click: 'button[title^="Show the slices"]', view: 0 }, { key: 'Escape', view: 0 }, { snap: '3d esc' },
       ],
     },
+    // Tiles -> 3D -> Tiles keeps the zoom.
+    'mode-zoom': {
+      torch: true,
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat') }],
+      actions: [
+        { click: 'button[title^="Show all slices"]', view: 0 }, { key: '+', view: 0 }, { key: '+', view: 0 },
+        { hover: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'tiles zoomed' },
+        { click: 'button[title^="Show the slices"]', view: 0 }, { hover: { view: 0, x: 0.5, y: 0.5 } }, { snap: '3d' },
+        { click: 'button[title^="Show all slices"]', view: 0 }, { hover: { view: 0, x: 0.5, y: 0.5 } }, { snap: 'tiles again' },
+      ],
+    },
     // Tile view interaction, checked by test/harness/tensor-check.mjs.
     'tile-actions': {
       torch: true,
