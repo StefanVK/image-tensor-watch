@@ -37,7 +37,7 @@ function px(img: PackedImage, x: number, y: number): number[] {
 export async function run(): Promise<void> {
   const debuggerType = process.env.IW_DEBUGGER ?? 'cppvsdbg';
   const outDir = process.env.IW_OUT ?? '';
-  console.log(`Image Watch e2e with ${debuggerType}`);
+  console.log(`Image & Tensor Watch e2e with ${debuggerType}`);
   const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-watch'));
   if (!ext) throw new Error('extension not found');
   const api = (await ext.activate()) as ImageWatchApi;

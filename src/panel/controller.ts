@@ -135,7 +135,7 @@ export class ImageWatchController implements vscode.Disposable {
     };
   }
 
-  /** Sends a message to every open Image Watch webview. */
+  /** Sends a message to every open Image & Tensor Watch webview. */
   broadcast(msg: ToWebview): void {
     this.post(undefined, msg);
   }
@@ -175,7 +175,7 @@ export class ImageWatchController implements vscode.Disposable {
       case 'notify':
         this.stats.notifications.push(m.text);
         if (m.level === 'warning') void vscode.window.showWarningMessage(m.text);
-        else vscode.window.setStatusBarMessage(`Image Watch: ${m.text}`, 4000);
+        else vscode.window.setStatusBarMessage(`Image & Tensor Watch: ${m.text}`, 4000);
         break;
       case 'log': this.log.appendLine(`[webview] ${m.text}`); break;
       case 'savePng': {

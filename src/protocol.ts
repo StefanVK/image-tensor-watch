@@ -1,4 +1,4 @@
-// Messages between the extension host and the Image Watch webview.
+// Messages between the extension host and the Image & Tensor Watch webview.
 import type { DisplayFormat, ElementType } from './core/pixelTypes';
 
 export type Section = 'watch' | 'locals';

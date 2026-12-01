@@ -19,7 +19,7 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): 
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${n}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link href="${style}" rel="stylesheet">
-<title>Image Watch</title>
+<title>Image & Tensor Watch</title>
 </head>
 <body>
 <div id="app"></div>
@@ -45,7 +45,7 @@ export class ImageWatchPanel {
       ImageWatchPanel.current.panel.reveal(column ?? ImageWatchPanel.current.panel.viewColumn, preserveFocus);
       return ImageWatchPanel.current;
     }
-    const panel = vscode.window.createWebviewPanel('imageWatch', 'Image Watch', { viewColumn: column ?? vscode.ViewColumn.Beside, preserveFocus }, {
+    const panel = vscode.window.createWebviewPanel('imageWatch', 'Image & Tensor Watch', { viewColumn: column ?? vscode.ViewColumn.Beside, preserveFocus }, {
       ...webviewOptions(extensionUri),
       retainContextWhenHidden: true,
     });

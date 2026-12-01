@@ -1,9 +1,18 @@
 {
-  "name": "image-watch",
-  "displayName": "Image Watch",
-  "description": "Watch window for in-memory images and tensors while debugging: natvis-driven custom types, libtorch / PyTorch tensors, linked viewports, pixel values when zoomed in.",
+  "name": "image-tensor-watch",
+  "displayName": "Image & Tensor Watch",
+  "description": "Image Watch-style viewer for images and tensors while debugging C++ and Python: OpenCV cv::Mat, your own types via natvis, libtorch / PyTorch tensors, linked views, pixel values when zoomed in.",
   "version": "0.1.0",
-  "publisher": "local",
+  "publisher": "StefanVK",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/StefanVK/image-watch-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/StefanVK/image-watch-vscode/issues"
+  },
+  "homepage": "https://github.com/StefanVK/image-watch-vscode#readme",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -12,14 +21,23 @@
     "Visualization"
   ],
   "keywords": [
-    "image",
-    "debug",
-    "natvis",
-    "opencv",
     "image watch",
+    "imagewatch",
+    "image",
     "tensor",
     "libtorch",
-    "pytorch"
+    "pytorch",
+    "torch",
+    "opencv",
+    "cv::Mat",
+    "natvis",
+    "image viewer",
+    "tensor viewer",
+    "debug",
+    "debugger",
+    "visualizer",
+    "c++",
+    "python"
   ],
   "icon": "media/icon.png",
   "main": "./dist/extension.js",
@@ -31,87 +49,87 @@
     "commands": [
       {
         "command": "imageWatch.open",
-        "title": "Open Image Watch",
-        "category": "Image Watch",
+        "title": "Open Image & Tensor Watch",
+        "category": "Image & Tensor Watch",
         "icon": "$(file-media)"
       },
       {
         "command": "imageWatch.addWatch",
-        "title": "Add Image Watch Expression...",
-        "category": "Image Watch",
+        "title": "Add Watch Expression...",
+        "category": "Image & Tensor Watch",
         "icon": "$(add)"
       },
       {
         "command": "imageWatch.addVariable",
-        "title": "Add to Image Watch",
-        "category": "Image Watch"
+        "title": "Add to Image & Tensor Watch",
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.addSelection",
-        "title": "Add to Image Watch",
-        "category": "Image Watch"
+        "title": "Add to Image & Tensor Watch",
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.refresh",
         "title": "Refresh",
-        "category": "Image Watch",
+        "category": "Image & Tensor Watch",
         "icon": "$(refresh)"
       },
       {
         "command": "imageWatch.clearWatch",
         "title": "Clear Watch List",
-        "category": "Image Watch",
+        "category": "Image & Tensor Watch",
         "icon": "$(clear-all)"
       },
       {
         "command": "imageWatch.reloadTypes",
         "title": "Reload natvis / Type Descriptors",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.copyPixel",
         "title": "Copy Pixel Value",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.copyPixelWithPos",
         "title": "Copy Pixel Position and Value",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.fit",
         "title": "Zoom to Fit",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.zoom1",
         "title": "Zoom 1:1",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.savePng",
         "title": "Save as PNG...",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.copyExpr",
         "title": "Copy Expression",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.addToWatch",
         "title": "Add to Watch",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.removeWatch",
         "title": "Remove from Watch",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       },
       {
         "command": "imageWatch.ctx.copyImage",
         "title": "Copy Image",
-        "category": "Image Watch"
+        "category": "Image & Tensor Watch"
       }
     ],
     "menus": {
@@ -249,7 +267,7 @@
       "panel": [
         {
           "id": "imageWatchPanel",
-          "title": "Image Watch",
+          "title": "Image & Tensor Watch",
           "icon": "$(file-media)"
         }
       ]
@@ -259,13 +277,13 @@
         {
           "type": "webview",
           "id": "imageWatch.view",
-          "name": "Image Watch",
+          "name": "Image & Tensor Watch",
           "icon": "$(file-media)"
         }
       ]
     },
     "configuration": {
-      "title": "Image Watch",
+      "title": "Image & Tensor Watch",
       "properties": {
         "imageWatch.natvisFiles": {
           "type": "array",
@@ -400,7 +418,7 @@
     "test": "node build.mjs --tests && node --test out/test/unit/",
     "test:e2e": "node build.mjs && node build.mjs --tests && node out/test/e2e/run.js",
     "vscode:prepublish": "node build.mjs --production",
-    "package": "vsce package --no-dependencies --skip-license --no-rewrite-relative-links --allow-missing-repository"
+    "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
     "@types/node": "^18.19.64",

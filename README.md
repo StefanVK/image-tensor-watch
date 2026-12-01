@@ -1,7 +1,7 @@
-# Image Watch for VS Code
+# Image & Tensor Watch
 
-A watch window for in-memory images while debugging native code, modeled on Microsoft's
-[Image Watch](https://github.com/microsoft/image-watch) for Visual Studio.
+A watch window for in-memory images and tensors while debugging C++ and Python in VS Code,
+modeled on Microsoft's [Image Watch](https://github.com/microsoft/image-watch) for Visual Studio.
 
 ![Four views: BGR, float with NaN/Inf and viridis colormap, NV12, 2-channel float](docs/grid.png)
 
@@ -47,8 +47,8 @@ The extension only uses standard Debug Adapter Protocol requests (`evaluate`, `v
 ```
 npm ci
 npm run build
-npm run package        # -> image-watch-0.1.0.vsix
-code --install-extension image-watch-0.1.0.vsix
+npm run package        # -> image-tensor-watch-0.1.0.vsix
+code --install-extension image-tensor-watch-0.1.0.vsix
 ```
 
 Or open this folder in VS Code and press F5 ("Run Extension (demo workspace)", or the *torch* /
@@ -59,11 +59,11 @@ in its `launch.json`, and `python` in `samples/torch_py/.vscode/launch.json` to 
 
 ## Use
 
-1. Start debugging; when the debugger stops, open **Image Watch** — the bottom-panel tab, or
-   *Image Watch: Open Image Watch* from the command palette for an editor-area panel.
+1. Start debugging; when the debugger stops, open **Image & Tensor Watch** — the bottom-panel tab,
+   or *Image & Tensor Watch: Open Image & Tensor Watch* from the command palette for an editor-area panel.
 2. Images among the locals appear under **Locals**. Add expressions under **Watch** with the input
-   box, the *Add to Image Watch* context-menu entry in the Variables/Watch views or the editor
-   (selection or word under the cursor), or *Image Watch: Add Image Watch Expression…*.
+   box, the *Add to Image & Tensor Watch* context-menu entry in the Variables/Watch views or the editor
+   (selection or word under the cursor), or *Image & Tensor Watch: Add Watch Expression…*.
 3. Click an item to show it in the active view (outlined), or drag it onto any view. Double-click
    a watch expression to edit it.
 4. Mouse wheel zooms around the cursor, drag pans, double-click or `F` fits, `1` is 1:1, `+`/`-`
@@ -214,7 +214,7 @@ Pointers to image types are dereferenced.
 | `imageWatch.defaultChannelOrder` | `BGR` | meaning of a plain 3/4 `[channels]` |
 | `imageWatch.readChunkKB` | `1024` | `readMemory` request size |
 
-The *Image Watch* output channel logs loaded natvis types, refresh timings and memory reads.
+The *Image & Tensor Watch* output channel logs loaded natvis types, refresh timings and memory reads.
 
 ## Development
 
@@ -251,3 +251,7 @@ controller and webview hosts; `webview/` is the UI.
   are not supported; libtorch layouts older than ~1.10 are not recognized.
 - Natvis `<Intrinsic>`, `<CustomListItems>` and view-specific items are not interpreted by the
   extension (they work when the debugger applies the natvis itself).
+
+## License
+
+[MIT](LICENSE)

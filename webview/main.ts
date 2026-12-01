@@ -254,7 +254,7 @@ class App implements ViewHost {
   private emptyMessage(): string {
     return this.state.items.length
       ? 'Click an image in the list (or drag it here)'
-      : 'Add an expression, or right-click a variable → "Add to Image Watch"';
+      : 'Add an expression, or right-click a variable → "Add to Image & Tensor Watch"';
   }
 
   private item(id: string): ItemState | undefined { return this.state.items.find(i => i.id === id); }

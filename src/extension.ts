@@ -22,7 +22,7 @@ function expressionFromArg(arg: unknown): string | undefined {
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<ImageWatchApi> {
-  const log = vscode.window.createOutputChannel('Image Watch');
+  const log = vscode.window.createOutputChannel('Image & Tensor Watch');
   const registry = new TypeRegistry(log);
   const controller = new ImageWatchController(context, registry, log);
   const viewProvider = new ImageWatchViewProvider(context.extensionUri, controller);

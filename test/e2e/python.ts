@@ -29,7 +29,7 @@ const near = (a: number, b: number, eps = 1e-4) => a === b || Math.abs(a - b) <=
 const pattern = (n: number, c: number, y: number, x: number) => n * 1000000 + c * 10000 + y * 100 + x;
 
 export async function run(): Promise<void> {
-  console.log('Image Watch Python (debugpy) e2e');
+  console.log('Image & Tensor Watch Python (debugpy) e2e');
   const ext = vscode.extensions.all.find(e => e.id.endsWith('.image-watch'));
   if (!ext) throw new Error('extension not found');
   const { controller } = (await ext.activate()) as ImageWatchApi;

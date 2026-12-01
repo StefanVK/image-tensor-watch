@@ -1,4 +1,4 @@
-// Image Watch demo / end-to-end test program.
+// Image & Tensor Watch demo / end-to-end test program.
 // Build (Developer Command Prompt): build.cmd   -> build\demo.exe
 // Debug with the "demo (cppvsdbg)" launch configuration; stop at the BREAK lines.
 #include <cmath>

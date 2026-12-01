@@ -1,4 +1,4 @@
-// libtorch sample for Image Watch: tensors of various shapes, dtypes and memory layouts.
+// libtorch sample for Image & Tensor Watch: tensors of various shapes, dtypes and memory layouts.
 // Build with build.cmd (needs LIBTORCH or a Python with torch installed); the torch DLLs must be
 // on PATH when running (launch.json adds ${env:LIBTORCH}/lib).
 #include <ATen/ATen.h>

@@ -1,4 +1,4 @@
-# Python sample for Image Watch: torch tensors of various shapes, dtypes, layouts and devices.
+# Python sample for Image & Tensor Watch: torch tensors of various shapes, dtypes, layouts and devices.
 import numpy as np
 import torch
 
