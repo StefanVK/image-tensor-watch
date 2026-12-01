@@ -100,6 +100,18 @@ if (torchDump) {
         { click: 'button[title^="Show the slices"]', view: 0 }, { key: 'Escape', view: 0 }, { snap: '3d esc' },
       ],
     },
+    // The 3-D mode is kept when another tensor is shown.
+    'mode-keep-3d': {
+      torch: 'only',
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat') }],
+      actions: [
+        { click: 'button[title^="Show the slices"]', view: 0 }, { snap: 'feat 3d' },
+        { clickItem: 'nchw' }, { snap: 'nchw' },
+        { clickItem: 'mask' }, { snap: 'mask (2-D)' },
+        { clickItem: 'chw' }, { snap: 'chw' },
+      ],
+    },
     // Tiles -> 3D -> Tiles keeps the zoom.
     'mode-zoom': {
       torch: true,

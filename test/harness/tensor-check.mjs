@@ -144,3 +144,10 @@ assert.equal(at('3d')[0].stack, true);
 assert.equal(at('tiles again')[0].tiles, true);
 assert.ok(Math.abs(pct(at('tiles again')[0]) / pct(at('tiles zoomed')[0]) - 1) <= 0.01, `${at('tiles zoomed')[0].right} vs ${at('tiles again')[0].right}`);
 console.log('mode switch keeps zoom: ok');
+
+at = run('mode-keep-3d');
+assert.equal(at('feat 3d')[0].stack, true);
+assert.equal(at('nchw')[0].stack, true);
+assert.equal(at('mask (2-D)')[0].stack, false);
+assert.equal(at('chw')[0].stack, true);
+console.log('3-D mode kept across tensors: ok');
