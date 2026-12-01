@@ -118,6 +118,18 @@ if (torchDump) {
         { wheel: 'canvas', view: 0, deltaY: -100000, times: 1 }, { snap: 'wheel to top' },
       ],
     },
+    // The view mode (tiles) is kept when another tensor is shown.
+    'mode-keep': {
+      torch: 'only',
+      layout: '1', linked: true,
+      views: [{ itemId: id('feat') }],
+      actions: [
+        { click: 'button[title^="Show all slices"]', view: 0 }, { snap: 'feat tiles' },
+        { clickItem: 'nchw' }, { snap: 'nchw' },
+        { clickItem: 'mask' }, { snap: 'mask (2-D)' },
+        { clickItem: 'chw' }, { snap: 'chw' },
+      ],
+    },
     // Tiles along dim 1 of nchw: the dim-0 slider only changes the fixed index.
     'tile-nchw-actions': {
       torch: true,

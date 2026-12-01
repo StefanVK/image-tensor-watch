@@ -220,7 +220,10 @@ export class ImageView {
     const changedItem = id !== this.itemId;
     this.itemId = id;
     if (changedItem) {
-      this.slice = { shape: [], index: [], active: -1, channelsLast: false };
+      // The view mode (single image / tiles) stays; slice, zoom and scroll start fresh.
+      this.slice = { shape: [], index: [], active: -1, channelsLast: false, tiles: this.slice.tiles };
+      this.tileView = { scroll: 0, scale: 0 };
+      this.tileHover = undefined;
       // The auto range a tensor switched on does not carry over to the next item.
       if (this.opts.autoForTensor) { this.opts.rangeMode = 'type'; this.opts.autoForTensor = false; }
     }
@@ -243,6 +246,7 @@ export class ImageView {
     if (image?.tensor) this.applyTensorDefaults(image);
     this.updateMenuContext();
     this.syncControls();
+    this.updateStatus(); // right away, not only on the next frame
     this.requestDraw();
   }
 

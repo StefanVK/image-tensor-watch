@@ -112,3 +112,14 @@ for (const st of ['thumb dragged', 'track clicked', 'wheel to top']) assert.equa
 assert.match(at('thumb dragged')[0].dims, new RegExp(`dim 0${sel('thumb dragged')} / 64`));
 assert.ok(sel('wheel to top') < sel('track clicked'), `wheel up: ${at('wheel to top')[0].title}`);
 console.log('tile scroll bar: ok');
+
+// Switching tensors keeps the tile view; a 2-D tensor (nothing to tile) shows as an image meanwhile.
+at = run('mode-keep');
+assert.equal(at('feat tiles')[0].tiles, true);
+assert.match(at('nchw')[0].title, /^nchw /);
+assert.equal(at('nchw')[0].tiles, true);
+assert.match(at('mask (2-D)')[0].title, /^mask /);
+assert.equal(at('mask (2-D)')[0].tiles, false);
+assert.match(at('chw')[0].title, /^chw /);
+assert.equal(at('chw')[0].tiles, true);
+console.log('mode kept across tensors: ok');
