@@ -394,7 +394,7 @@ export class ImageView {
     low.checked = this.stackOpts.lowTransparent;
     low.addEventListener('change', () => { this.stackOpts.lowTransparent = low.checked; this.stackCache = undefined; this.requestDraw(); });
     return el('div', { class: 'dims-bar stack-bar' },
-      slider('opacity', 'Opacity of each slice', 0.05, 1, 0.05, () => this.stackOpts.opacity, v => { this.stackOpts.opacity = v; }),
+      slider('opacity', 'Opacity of each slice', 0.01, 1, 0.01, () => this.stackOpts.opacity, v => { this.stackOpts.opacity = v; }),
       slider('depth', 'Depth of the stack', 0.1, 4, 0.1, () => this.stackOpts.depth, v => { this.stackOpts.depth = v; }),
       el('label', { class: 'dim-cl', title: 'Low values transparent (alpha follows the value within the display range)' }, low, 'low values transparent'),
       el('span', { class: 'dim-label' }, 'drag: rotate, wheel: zoom, Shift+wheel: slice, double-click: reset'),
